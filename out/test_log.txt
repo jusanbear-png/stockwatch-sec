@@ -25,7 +25,7 @@ fatal: not a git repository (or any of the parent directories): .git
 /home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:722: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/status.json' mode='w' encoding='utf-8'>
   json.dump(status, open('out/status.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-끝 {"state": "done", "finished_at": "2026-11-29T10:15:31Z", "diag": {"GOOG": {"fys": ["2025-12-31", "2024-12-31", "2023-12-31", "2022-12-31", "2021-12-31", "2020-12-31", "2019-12-31", "2018-12-31", "2017-12-31", "2016-12-31"], "per_h": [1.1, 1.1, 1.2], "pbr_h": [0.13, 0.14, 0.15], "shares_n": 11, "px_months": 30}}, "as_of": "2026-11-29", "scored": 3, "ranked": 0, "excluded": 2, "with_price": 3, "seconds": 0}
+끝 {"state": "done", "finished_at": "2026-11-29T10:55:19Z", "diag": {"GOOG": {"fys": ["2025-12-31", "2024-12-31", "2023-12-31", "2022-12-31", "2021-12-31", "2020-12-31", "2019-12-31", "2018-12-31", "2017-12-31", "2016-12-31"], "per_h": [1.1, 1.1, 1.2], "pbr_h": [0.13, 0.14, 0.15], "shares_n": 11, "px_months": 30}}, "as_of": "2026-11-29", "scored": 3, "ranked": 0, "excluded": 2, "with_price": 3, "seconds": 0}
 /home/runner/work/stockwatch-sec/stockwatch-sec/tests/test_main.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/us_scores.csv' mode='r' encoding='utf-8'>
   rows = list(csv.DictReader(open('out/us_scores.csv', encoding='utf-8')))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
@@ -38,6 +38,6 @@ ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
 
 ----------------------------------------------------------------------
-Ran 13 tests in 0.040s
+Ran 13 tests in 0.028s
 
 OK

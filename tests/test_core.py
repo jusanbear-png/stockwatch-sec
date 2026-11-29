@@ -73,7 +73,7 @@ class Core(unittest.TestCase):
         J = S.judge(m, 0.05, False)
         self.assertEqual(J, {'P1': 1, 'P2': 1, 'Q1': 1, 'Q2': 1, 'G1': 1, 'G2': 1, 'V1': 1, 'V2': 1, 'S1': 1, 'S2': 1})
         subs, judged, ok, tot = S.total(J, 'general')
-        self.assertTrue(ok); self.assertEqual(tot, 100); self.assertEqual(judged, 10)
+        self.assertTrue(ok); self.assertEqual(tot, 10); self.assertEqual(judged, 10)   # v0.7.3: 10점 만점
 
     def test_shares_fallback(self):
         cf = make_cf(); del cf['facts']['dei']['EntityCommonStockSharesOutstanding']
@@ -96,7 +96,7 @@ class Core(unittest.TestCase):
         J = S.judge(m, None, False)
         self.assertEqual(J['V1'], 'N/A'); self.assertEqual(J['P2'], 'N/A')
         subs, judged, ok, tot = S.total(J, 'general')
-        self.assertFalse(ok)          # 저평가 분류가 비면 순위에서 빠짐
+        self.assertEqual(judged, 7); self.assertTrue(ok)   # v0.7.3: 판정 7개·빈 분류 1개(저평가)까지는 순위 자격
 
     def test_zero_return(self):
         m = S.company_metrics(make_cf(div_zero=True), None)
@@ -142,3 +142,36 @@ class V07(unittest.TestCase):
         self.assertEqual(len(m['facts']['us-gaap']['Revenues']['units']['USD']), 2)
         self.assertIn('dei', m['facts'])
         self.assertEqual(len(S.merge_facts(m, old)['facts']['us-gaap']['Revenues']['units']['USD']), 2, '중복은 다시 넣지 않음')
+
+
+class V073(unittest.TestCase):
+    SC = {'value_pct': 0.3, 'val_zero': 0.8, 'shr_min': 0.4, 'nd_max': 3, 'q2_full': 1, 'q2_max': 5, 'g1_cagr_max': 0.10}
+    def base(self, **o):
+        m = {'nip3': [10, -5, 10], 'roe': 0.06, 'cfo_years': 5, 'cfo_sum': 80, 'ni_sum': 100, 'netdebt': 30, 'oi_ttm': 10, 'ebitda': 10,
+             'rev3': [133.1, 100], 'rev_ttm': 110, 'rev_ttm1': 100, 'rev_ttm2': 95, 'per_pct': 0.55, 'pbr_pct': None, 'per_now': 10, 'pbr_now': 0.9,
+             'ret': [4, 4, 2]}
+        m.update(o); return m
+    def test_continuous_matches_kr_formula(self):
+        S2 = S.score_continuous(self.base(), 0.12, False, self.SC, sec_per=12, sec_pbr=1.0)
+        self.assertAlmostEqual(S2['P1'], 2 / 3)
+        self.assertAlmostEqual(S2['P2'], 0.5)                 # 0.06 / 0.12
+        self.assertAlmostEqual(S2['Q1'], 0.8)
+        self.assertAlmostEqual(S2['Q2'], 0.5)                 # 3배: (5-3)/(5-1)
+        self.assertAlmostEqual(S2['G1'], 1.0, places=6)       # CAGR 10%
+        self.assertAlmostEqual(S2['G2'], 0.5 + (0.1 - (100 / 95 - 1)) / 0.10 * 0.5)
+    def test_g2_and_value_fallback(self):
+        S2 = S.score_continuous(self.base(rev_ttm=104, rev_ttm1=100, rev_ttm2=98, nip3=[-5, 10, 10]), None, False, self.SC, sec_pbr=1.0)
+        g_now, g_prev = 0.04, 100 / 98 - 1
+        self.assertAlmostEqual(S2['G2'], 0.5 + min(0.5, (g_now - g_prev) / 0.10 * 0.5))
+        self.assertAlmostEqual(S2['V1'], (0.8 - 0.55) / 0.5)   # 역사 백분위
+        self.assertAlmostEqual(S2['V2'], (1.2 - 0.9) / 0.4)    # 표본 부족 → 업종 중앙값 폴백
+        self.assertEqual(S2['P2'], 'N/A')
+        self.assertEqual(S2['S1'], 'N/A', '최근 연도 적자 + 환원 있음 → 모름')
+        self.assertEqual(S.score_continuous(self.base(ret=[0, 0, 0], nip3=[-5, 10, 10]), None, False, self.SC)['S1'], 0, '적자 + 무환원 → 0')
+    def test_total_and_financial(self):
+        subs, judged, ok, tot = S.total({'P1': 1, 'P2': 0.5, 'Q1': 'N/A', 'Q2': 'N/A', 'G1': 1, 'G2': 0, 'V1': 0.5, 'V2': 'N/A', 'S1': 1, 'S2': 0.5}, 'general')
+        self.assertEqual((judged, ok, tot), (7, True, 4.5), '판정 7개·빈 분류 1개 → 순위 자격')
+        self.assertFalse(S.total({'F1': 1, 'F2': 'N/A', 'F3': 'N/A', 'F4': 1}, 'financial')[2], '금융은 3개 이상 + 빈 분류 0')
+    def test_shares_merge_and_major(self):
+        self.assertEqual(S.major_sector_us('2834'), '바이오·헬스케어'); self.assertEqual(S.major_sector_us('3674'), '반도체·IT')
+        self.assertEqual(S.major_sector_us('6022'), '금융'); self.assertEqual(S.major_sector_us('6798'), '건설·운송·인프라')

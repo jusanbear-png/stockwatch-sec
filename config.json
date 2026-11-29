@@ -2,10 +2,27 @@
  "universe_n": 1000,
  "must_include": [],
  "sector_min_n": 5,
- "_note": "must_include는 비워 둠: 보유·관심 미국 티커는 GitHub 비밀값 EXTRA_TICKERS(쉼표 구분)로 넣음. ticker_aliases: 법인 이전으로 CIK가 바뀐 회사의 옛 CIK(재무·유동 시가 이어 붙임). universe_n: 유동 시가 상위 몇 개",
+ "_note": "must_include는 비워 둠: 보유·관심 미국 티커는 GitHub 비밀값 EXTRA_TICKERS(쉼표 구분)로 넣음. ticker_aliases: 법인 이전으로 CIK가 바뀐 회사의 옛 CIK(재무·유동 시가 이어 붙임). universe_n: 유동 시가 상위 몇 개 share_basis: 종류주 예외 — BRK-B는 가중평균 주식 수(A주 환산, 추정)×1500 = B주 환산. score: 연속 점수 경계값(한국 settings SCORE_*와 같은 값으로 유지)",
  "ticker_aliases": {
   "XOM": [
    34088
   ]
+ },
+ "share_basis": {
+  "BRK-B": {
+   "src": "wavg",
+   "mult": 1500
+  }
+ },
+ "score": {
+  "value_pct": 0.3,
+  "val_zero": 0.8,
+  "shr_min": 0.4,
+  "nd_max": 3,
+  "q2_full": 1,
+  "q2_max": 5,
+  "g1_cagr_max": 0.1,
+  "min_judged": 7,
+  "max_empty_cats": 1
  }
 }

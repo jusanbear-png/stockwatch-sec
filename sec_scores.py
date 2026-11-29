@@ -24,6 +24,8 @@ SEC = 'https://data.sec.gov'
 UA_SEC = None
 LOG = []
 
+SCORING_VER = 'v0.7.3'   # 한국 Fund v0.7.3과 같은 연속 점수식
+
 def log(*a):
     s = ' '.join(str(x) for x in a)
     print(s, flush=True)
@@ -407,10 +409,14 @@ def company_metrics(cf, px):
         rets.append(None if d is None or b is None else abs(d) + max(abs(b) - abs(iss), 0.0))
     m['ret'] = rets
     # 밸류: 시가총액 = 가격 × 발행주식수(dei, 종류주 합산)
-    sh = shares_series(cf)
-    m['shares_src'] = 'dei'
-    if not sh:
-        sh = wavg_shares(cf); m['shares_src'] = 'wavg'
+    basis = (px or {}).get('share_basis') or {}
+    dei, wv = shares_series(cf), wavg_shares(cf)
+    if basis.get('src') == 'wavg':                 # 예: BRK-B — 가중평균 주식 수(A주 환산) × 배수 = B주 환산
+        sh = {e: v * float(basis.get('mult', 1)) for e, v in wv.items()}; m['shares_src'] = 'wavg×%s' % basis.get('mult', 1)
+    else:
+        # v0.7.3: 종류주 회사(GOOG 등)는 dei 값이 최근 몇 년만 있어 과거 PER 표본이 모자람 → dei가 없는 해는 가중평균으로 채움
+        sh = dict(wv); sh.update(dei)
+        m['shares_src'] = 'dei' if dei and not wv else ('wavg' if not dei else 'dei+wavg')
     if px and px.get('splits'):
         sh = normalize_shares(sh, px['splits'])
     m['per_now'] = m['pbr_now'] = m['per_pct'] = m['pbr_pct'] = None
@@ -439,7 +445,35 @@ def company_metrics(cf, px):
         m['diag'] = {'fys': fys[:10], 'per_h': [round(x, 1) if x else None for x in per_h], 'pbr_h': [round(x, 2) if x else None for x in pbr_h], 'shares_n': len(sh), 'px_months': px.get('months')}
     return m
 
-def judge(m, sector_roe, fin, vp=0.3, smin=0.4, ndmax=3):
+def clamp(x, lo, hi):
+    return lo if x < lo else (hi if x > hi else x)
+
+def median(a):
+    b = sorted(a)
+    if not b:
+        return None
+    k = len(b) // 2
+    return b[k] if len(b) % 2 else (b[k - 1] + b[k]) / 2
+
+def major_sector_us(sic):
+    """SIC → 8개 산업 대분류(섹터 평균 표본이 모자랄 때의 대체 그룹, 한국 majorSectorKR과 같은 이름). 경계는 추정"""
+    s = str(sic or '')
+    try:
+        n2 = int(s[:2])
+    except ValueError:
+        return '서비스·기타'
+    if s[:3] == '283' or n2 in (38, 80): return '바이오·헬스케어'
+    if n2 in (35, 36, 48, 73) or s[:3] == '357': return '반도체·IT'
+    if n2 in (34, 37): return '자동차·기계'
+    if n2 in (20, 21, 22, 23, 25, 27, 31, 39, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 70, 72, 78, 79): return '소비재·유통'
+    if n2 in (10, 12, 13, 14, 24, 26, 28, 29, 30, 32, 33, 49): return '에너지·화학·소재'
+    if n2 in (15, 16, 17, 40, 41, 42, 44, 45, 46, 47, 65): return '건설·운송·인프라'
+    if n2 == 67: return '건설·운송·인프라'                      # 리츠·투자회사(SIC 67)는 금융업 점수 대상이 아니므로 부동산 쪽으로
+    if 60 <= n2 <= 64: return '금융'
+    return '서비스·기타'
+
+def judge(m, sector_roe, fin, vp=0.3, smin=0.4, ndmax=3, sec_per=None, sec_pbr=None):
+    """0/1/N/A 판정(전진 검증 비교용으로 유지). v0.7.3: 한국 Fund v0.7.1 P3 보완과 같은 규칙"""
     J = {}
     n3 = m.get('nip3', [None] * 3)
     J['P1'] = 'N/A' if None in n3 else (1 if all(x > 0 for x in n3) else 0)
@@ -448,40 +482,98 @@ def judge(m, sector_roe, fin, vp=0.3, smin=0.4, ndmax=3):
     nd, oi, eb = m.get('netdebt'), m.get('oi_ttm'), m.get('ebitda')
     if nd is None or oi is None: J['Q2'] = 'N/A'
     elif nd <= 0 and oi > 0: J['Q2'] = 1
+    elif nd > 0 and oi <= 0: J['Q2'] = 0                     # 빚이 있는데 영업적자
     elif eb is not None: J['Q2'] = 1 if eb > 0 and nd / eb <= ndmax else 0
     elif oi > 0 and nd / oi <= ndmax: J['Q2'] = 1
     else: J['Q2'] = 'N/A'
     r0, r3 = m.get('rev3', [None, None])
     J['G1'] = 'N/A' if r0 is None or r3 is None or not r3 > 0 else (1 if r0 > r3 else 0)
     t, t1, t2 = m.get('rev_ttm'), m.get('rev_ttm1'), m.get('rev_ttm2')
-    J['G2'] = 'N/A' if t is None or not (t1 and t1 > 0) or not (t2 and t2 > 0) else (1 if t / t1 - 1 > t1 / t2 - 1 else 0)
-    J['V1'] = 'N/A' if m.get('per_pct') is None else (1 if m['per_pct'] <= vp else 0)
-    J['V2'] = 'N/A' if m.get('pbr_pct') is None else (1 if m['pbr_pct'] <= vp else 0)
+    if t is None or not (t1 and t1 > 0) or not (t2 and t2 > 0):
+        J['G2'] = 'N/A'
+    else:
+        g_now, g_prev = t / t1 - 1, t1 / t2 - 1
+        cagr3 = (r0 / r3) ** (1 / 3) - 1 if (r0 and r3 and r0 > 0 and r3 > 0) else None
+        J['G2'] = 1 if g_now > 0 and (g_now > g_prev or (cagr3 is not None and cagr3 >= 0.10)) else 0
+    for k, pct, now, med in (('V1', m.get('per_pct'), m.get('per_now'), sec_per), ('V2', m.get('pbr_pct'), m.get('pbr_now'), sec_pbr)):
+        if pct is not None: J[k] = 1 if pct <= vp else 0
+        elif now and now > 0 and med and med > 0: J[k] = 1 if now <= med * 0.85 else 0      # 표본 부족: 업종 중앙값 15% 할인(추정 기준)
+        else: J[k] = 'N/A'
     ret, ni0 = m.get('ret', [None] * 3), n3[0]
-    J['S1'] = 'N/A' if ret[0] is None or not (ni0 and ni0 > 0) else (1 if ret[0] / ni0 >= smin else 0)
+    if ret[0] is None: J['S1'] = 'N/A'
+    elif not (ni0 and ni0 > 0): J['S1'] = 0 if ret[0] == 0 else 'N/A'                  # 적자 + 무환원 → 0
+    else: J['S1'] = 1 if ret[0] / ni0 >= smin else 0
     J['S2'] = 'N/A' if None in ret else (1 if ret[2] > 0 and ret[1] >= ret[2] and ret[0] >= ret[1] else 0)
     if fin:
         return {'F1': J['P1'], 'F2': J['P2'], 'F3': J['V2'], 'F4': J['S1']}
     return J
+
+def score_continuous(m, sector_roe, fin, sc, sec_per=None, sec_pbr=None):
+    """v0.7.3 연속 점수(조건당 0.0~1.0, 모르면 'N/A') — 한국 Fund v0.7.2 scoreContinuous와 같은 식. sc: 경계값(config score)"""
+    S = {}
+    vp, vz, smin, ndmax = sc['value_pct'], sc['val_zero'], sc['shr_min'], sc['nd_max']
+    q2f, q2m, g1m = sc['q2_full'], sc['q2_max'], sc['g1_cagr_max']
+    n3 = m.get('nip3', [None] * 3)
+    S['P1'] = 'N/A' if None in n3 else sum(1 for x in n3 if x > 0) / len(n3)
+    roe = m.get('roe')
+    if roe is None or sector_roe is None: S['P2'] = 'N/A'
+    elif roe <= 0: S['P2'] = 0
+    elif sector_roe <= 0: S['P2'] = 1
+    else: S['P2'] = clamp(roe / sector_roe, 0, 1)
+    if m.get('cfo_years', 0) < 3: S['Q1'] = 'N/A'
+    elif m['ni_sum'] <= 0: S['Q1'] = 0.5 if m['cfo_sum'] > 0 else 0
+    else: S['Q1'] = clamp(m['cfo_sum'] / m['ni_sum'], 0, 1)
+    nd, oi, eb = m.get('netdebt'), m.get('oi_ttm'), m.get('ebitda')
+    if nd is None or oi is None: S['Q2'] = 'N/A'
+    elif nd <= 0 and oi > 0: S['Q2'] = 1
+    elif nd > 0 and oi <= 0: S['Q2'] = 0
+    else:
+        den = eb if eb is not None else (oi if oi > 0 and nd / oi <= ndmax else None)
+        if den is None: S['Q2'] = 'N/A'
+        elif den <= 0: S['Q2'] = 0
+        else:
+            ratio = nd / den
+            S['Q2'] = 1 if ratio <= q2f else clamp((q2m - ratio) / max(0.1, q2m - q2f), 0, 1)
+    r0, r3 = m.get('rev3', [None, None])
+    S['G1'] = 'N/A' if not (r0 and r3 and r0 > 0 and r3 > 0) else clamp(((r0 / r3) ** (1 / 3) - 1) / g1m, 0, 1)
+    t, t1, t2 = m.get('rev_ttm'), m.get('rev_ttm1'), m.get('rev_ttm2')
+    if t is None or not (t1 and t1 > 0) or not (t2 and t2 > 0): S['G2'] = 'N/A'
+    else:
+        g_now, g_prev = t / t1 - 1, t1 / t2 - 1
+        S['G2'] = 0 if g_now <= 0 else clamp(0.5 + (min(0.5, (g_now - g_prev) / 0.10 * 0.5) if g_now > g_prev else 0), 0, 1)
+    span = max(0.05, vz - vp)
+    for k, pct, now, med in (('V1', m.get('per_pct'), m.get('per_now'), sec_per), ('V2', m.get('pbr_pct'), m.get('pbr_now'), sec_pbr)):
+        if pct is not None: S[k] = clamp((vz - pct) / span, 0, 1)
+        elif now and now > 0 and med and med > 0: S[k] = clamp((1.2 - now / med) / 0.4, 0, 1)
+        else: S[k] = 'N/A'
+    ret, ni0 = m.get('ret', [None] * 3), n3[0]
+    if ret[0] is None: S['S1'] = 'N/A'
+    elif not (ni0 and ni0 > 0): S['S1'] = 0 if ret[0] == 0 else 'N/A'
+    else: S['S1'] = clamp((ret[0] / ni0) / smin, 0, 1)
+    if None in ret: S['S2'] = 'N/A'
+    elif not ret[2] > 0: S['S2'] = 0.5 if (ret[0] > 0 and ret[0] >= ret[1]) else 0
+    else: S['S2'] = ((1 if ret[1] >= ret[2] else 0) + (1 if ret[0] >= ret[1] else 0)) / 2
+    if fin:
+        return {'F1': S['P1'], 'F2': S['P2'], 'F3': S['V2'], 'F4': S['S1']}
+    return S
 
 CATS = {
     'general': [('수익성', ['P1', 'P2']), ('이익의 질·재무', ['Q1', 'Q2']), ('성장성', ['G1', 'G2']), ('저평가', ['V1', 'V2']), ('주주환원', ['S1', 'S2'])],
     'financial': [('수익성', ['F1', 'F2']), ('저평가', ['F3']), ('주주환원', ['F4'])],
 }
 
-def total(J, typ):
-    subs, judged, all_cats = [], 0, True
+def total(S, typ, min_judged=7, max_empty=1):
+    """v0.7.3 연속 점수 합계(일반 10.0점·분류별 2.0점, 금융 4.0점). 순위 자격: 일반 judged≥7 & 빈 분류≤1, 금융 judged≥3 & 빈 분류 0"""
+    subs, judged, empty, tot = [], 0, 0, 0.0
     for name, keys in CATS[typ]:
-        vals = [J[k] for k in keys if J[k] in (0, 1)]
+        vals = [S[k] for k in keys if isinstance(S[k], (int, float)) and not isinstance(S[k], bool)]
         judged += len(vals)
         if not vals:
-            all_cats = False; subs.append(None); continue
-        subs.append(sum(vals) / len(vals))
-    need = 8 if typ == 'general' else 3
-    ok = all_cats and judged >= need
-    valid = [s for s in subs if s is not None]
-    tot = round(sum(valid) / len(valid) * 1000) / 10 if ok and valid else None
-    return subs, judged, ok, tot
+            empty += 1; subs.append(None); continue
+        tot += sum(vals); subs.append(round(sum(vals), 1))
+    need, max_e = (min_judged, max_empty) if typ == 'general' else (3, 0)
+    ok = judged >= need and empty <= max_e
+    return subs, judged, ok, (round(tot, 1) if judged else None)
 
 def is_financial(sic):
     try:
@@ -638,6 +730,8 @@ def main():
             if not cf:
                 uni_rows.append(['US', t, name, cik, ex, fl or '', '', '제외', 'Y', 'XBRL 재무 없음', '', today]); continue
             px = yfpx.get(t) or yahoo_chart(t)
+            if px and t in (cfg.get('share_basis') or {}):       # v0.7.3 종류주 예외(BRK-B 등): 주식 수 출처·배수 지정
+                px = dict(px, share_basis=cfg['share_basis'][t])
             m = company_metrics(cf, px)
             if m.get('mcap') and fl and not (0.4 <= m['mcap'] / fl <= 25):     # 종류주 가격·주식 수가 안 맞으면(예: BRK) 밸류 칸 N/A
                 for k in ('per_now', 'pbr_now', 'per_pct', 'pbr_pct', 'mcap'):
@@ -663,20 +757,35 @@ def main():
     log('수집', len(keep), '· 범위 밖으로 뺀 회사', len(extra))
 
     # 섹터 평균 ROE(일반: SIC 앞 2자리, 금융: 앞 2자리 = 은행 60·신용 61·증권 62·보험 63·64)
-    groups = {}
+    # v0.7.3: 섹터 표본이 모자라면 산업 대분류 → (일반 기업) 전체 평균으로 대체, PER·PBR은 중앙값(한국 Fund v0.7.1과 같은 방식)
+    sc = dict({'value_pct': 0.3, 'val_zero': 0.8, 'shr_min': 0.4, 'nd_max': 3, 'q2_full': 1, 'q2_max': 5, 'g1_cagr_max': 0.10, 'min_judged': 7, 'max_empty_cats': 1}, **(cfg.get('score') or {}))
+    groups, majors, all_gen, sper, spbr, mper, mpbr = {}, {}, [], {}, {}, {}, {}
     for r in results:
-        if r['m'].get('roe') is not None:
-            groups.setdefault(('F' if r['fin'] else 'G') + r['sic'][:2], []).append(r['m']['roe'])
+        r['major'] = '금융' if r['fin'] else major_sector_us(r['sic'])
+        gk = ('F' if r['fin'] else 'G') + r['sic'][:2]; r['gkey'] = gk
+        m = r['m']
+        if m.get('roe') is not None:
+            groups.setdefault(gk, []).append(m['roe']); majors.setdefault(r['major'], []).append(m['roe'])
+            if not r['fin']: all_gen.append(m['roe'])
+        if m.get('per_now') and m['per_now'] > 0:
+            sper.setdefault(gk, []).append(m['per_now']); mper.setdefault(r['major'], []).append(m['per_now'])
+        if m.get('pbr_now') and m['pbr_now'] > 0:
+            spbr.setdefault(gk, []).append(m['pbr_now']); mpbr.setdefault(r['major'], []).append(m['pbr_now'])
     min_n = int(cfg.get('sector_min_n', 5))
+    mean = lambda a: sum(a) / len(a)
     for r in results:
-        g = groups.get(('F' if r['fin'] else 'G') + r['sic'][:2], [])
+        g, mg = groups.get(r['gkey'], []), majors.get(r['major'], [])
+        sroe = mean(g) if len(g) >= min_n else (mean(mg) if len(mg) >= min_n else (mean(all_gen) if not r['fin'] and len(all_gen) >= min_n else None))
+        pick_med = lambda sec, maj: median(sec.get(r['gkey'], [])) if len(sec.get(r['gkey'], [])) >= min_n else (median(maj.get(r['major'], [])) if len(maj.get(r['major'], [])) >= min_n else None)
+        sp, sb = pick_med(sper, mper), pick_med(spbr, mpbr)
         r['sector_n'] = len(g)
-        r['J'] = judge(r['m'], sum(g) / len(g) if len(g) >= min_n else None, r['fin'])
-        r['T'] = total(r['J'], 'financial' if r['fin'] else 'general')
+        r['J'] = judge(r['m'], sroe, r['fin'], sc['value_pct'], sc['shr_min'], sc['nd_max'], sp, sb)
+        r['S'] = score_continuous(r['m'], sroe, r['fin'], sc, sp, sb)
+        r['T'] = total(r['S'], 'financial' if r['fin'] else 'general', int(sc['min_judged']), int(sc['max_empty_cats']))
         px = r['px']
         r['listed_1y'] = (px['months'] >= 12) if px else None
     for typ in (True, False):
-        el = sorted([r for r in results if r['fin'] == typ and r['T'][2] and r['listed_1y'] is not False], key=lambda r: -r['T'][3])
+        el = sorted([r for r in results if r['fin'] == typ and r['T'][2] and r['T'][3] is not None and r['listed_1y'] is not False], key=lambda r: -r['T'][3])
         for k, r in enumerate(el):
             r['rank_pct'] = round((k + 1) / len(el) * 1000) / 10
         secs = {}
@@ -692,7 +801,7 @@ def main():
     for rank, r in enumerate(sorted(results, key=lambda r: -(r['float'] or 0))):
         cik, name, t, ex = r['pick']; m = r['m']; J = r['J']; subs, judged, ok, tot = r['T']
         cats = [c[0] for c in CATS['financial' if r['fin'] else 'general']]
-        sub = lambda nm: ('' if nm not in cats else ('N/A' if subs[cats.index(nm)] is None else round(subs[cats.index(nm)] * 100)))
+        sub = lambda nm: ('' if nm not in cats else ('N/A' if subs[cats.index(nm)] is None else subs[cats.index(nm)]))
         status = '판정 불가(상장 1년 미만)' if r['listed_1y'] is False else ('순위' if ok else '판정 부족')
         shr = (m['ret'][0] / m['nip3'][0]) if m.get('ret') and m['ret'][0] is not None and m.get('nip3') and m['nip3'][0] and m['nip3'][0] > 0 else None
         nde = (m['netdebt'] / m['ebitda']) if m.get('netdebt') is not None and m.get('ebitda') and m['ebitda'] > 0 else None
@@ -701,12 +810,12 @@ def main():
         if m.get('val_note'): notes.append(m['val_note'])
         if m.get('shares_src') == 'wavg' and m.get('mcap'): notes.append('주식 수는 가중평균 기본주식수(대용)')
         rep = (m.get('bs_date') or '') + ' 기준(최근 10-K/10-Q)'
-        out.append(['US', t, name, r['sic'][:2], '금융' if r['fin'] else '일반', status, tot if (ok and status == '순위') else '', r.get('rank_pct', ''), r.get('sector_rank', ''),
+        out.append(['US', t, name, r['sic'][:2], '금융' if r['fin'] else '일반', status, tot if (tot is not None and r['listed_1y'] is not False) else '', r.get('rank_pct', ''), r.get('sector_rank', ''),
                     sub('수익성'), sub('이익의 질·재무'), sub('성장성'), sub('저평가'), sub('주주환원'), '%d/%d' % (judged, 4 if r['fin'] else 10)]
                    + [J.get(k, '') for k in ('P1', 'P2', 'Q1', 'Q2', 'G1', 'G2', 'V1', 'V2')] + [J.get(k, '') for k in ('S1', 'S2')] + [J.get(k, '') for k in ('F1', 'F2', 'F3', 'F4')]
                    + [f3(m.get('roe')), f3(m.get('per_now')), f3(m.get('pbr_now')), f3(m.get('per_pct')), f3(m.get('pbr_pct')), f3(nde), f3(shr),
                       'N/A' if m.get('rev_ttm') is None else round(m['rev_ttm']), 'N/A' if m.get('ni_ttm') is None else round(m['ni_ttm']),
-                      'US-GAAP', rep, today, r['sector_n'], '검증 전 · 참고용', '; '.join(notes)])
+                      'US-GAAP', rep, today, r['sector_n'], SCORING_VER + ' 점수(10점)·추정경계', '; '.join(notes)])
         uni_rows.append(['US', t, name, cik, ex, r['float'] or '', round(m['mcap']) if m.get('mcap') else '', rank + 1, '', '', 'Y' if r['listed_1y'] else ('N' if r['listed_1y'] is False else '?'), today])
     # 순위 행이 먼저 오게
     out.sort(key=lambda x: (x[5] != '순위', -(x[6] if isinstance(x[6], (int, float)) else -1)))
@@ -717,7 +826,7 @@ def main():
         w = csv.writer(fh); w.writerow(UNI_HEAD); w.writerows(uni_rows)
     n_rank = sum(1 for x in out if x[5] == '순위')
     diag = {r['pick'][2]: r['m'].get('diag') for r in results if r['pick'][2] in must}
-    status = {'state': 'done', 'finished_at': dt.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'), 'diag': diag, 'as_of': today, 'scored': len(out), 'ranked': n_rank, 'excluded': sum(1 for u in uni_rows if u[8] == 'Y'),
+    status = {'state': 'done', 'scoring_ver': SCORING_VER, 'finished_at': dt.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'), 'diag': diag, 'as_of': today, 'scored': len(out), 'ranked': n_rank, 'excluded': sum(1 for u in uni_rows if u[8] == 'Y'),
               'with_price': sum(1 for r in results if r['px']), 'seconds': int(time.time() - started), 'log_tail': LOG[-30:]}
     json.dump(status, open('out/status.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     log('끝', json.dumps({k: v for k, v in status.items() if k != 'log_tail'}, ensure_ascii=False))

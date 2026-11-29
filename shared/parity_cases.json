@@ -1,0 +1,12 @@
+{
+  "_note": "한국(Apps Script FLib.scoreContinuous)과 미국(Python score_continuous)이 같은 입력에 같은 점수를 내는지 확인하는 공통 사례. 점수식을 바꾸면 여기 기대값도 함께 고치고, 두 쪽 시험이 모두 통과해야 함",
+  "cfg": {"value_pct": 0.3, "val_zero": 0.8, "shr_min": 0.4, "nd_max": 3, "q2_full": 1, "q2_max": 5, "g1_cagr_max": 0.1},
+  "cases": [
+    {"name": "보통 회사", "sector_roe": 0.12, "sec_per": 12, "sec_pbr": 1.0,
+     "m": {"ni": [10, -5, 10], "roe": 0.06, "cfo_years": 5, "cfo_sum": 80, "ni_sum": 100, "netdebt": 30, "oi_ttm": 10, "ebitda": 10, "rev3": [133.1, 100], "rev_ttm": 110, "rev_ttm1": 100, "rev_ttm2": 95, "per_pct": 0.55, "pbr_pct": null, "per_now": 10, "pbr_now": 0.9, "ret": [4, 4, 2]},
+     "expect": {"P1": 0.6667, "P2": 0.5, "Q1": 0.8, "Q2": 0.5, "G1": 1, "G2": 0.7368, "V1": 0.5, "V2": 0.75, "S1": 1, "S2": 1}},
+    {"name": "적자·무환원·빚", "sector_roe": 0.1, "sec_per": null, "sec_pbr": null,
+     "m": {"ni": [-5, 10, 10], "roe": -0.02, "cfo_years": 3, "cfo_sum": 5, "ni_sum": -10, "netdebt": 50, "oi_ttm": -3, "ebitda": 2, "rev3": [90, 100], "rev_ttm": 95, "rev_ttm1": 100, "rev_ttm2": 98, "per_pct": null, "pbr_pct": 0.1, "per_now": null, "pbr_now": 0.5, "ret": [0, 0, 0]},
+     "expect": {"P1": 0.6667, "P2": 0, "Q1": 0.5, "Q2": 0, "G1": 0, "G2": 0, "V1": "N/A", "V2": 1, "S1": 0, "S2": 0}}
+  ]
+}

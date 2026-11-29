@@ -1,0 +1,25 @@
+name: 시험(코드 바꿀 때마다)
+on:
+  push:
+    branches: [main]
+    paths: ['apps-script/**', 'shared/**', 'sec_scores.py', 'tests/**', '.github/workflows/tests.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Apps Script 시험(한국 판정·점수·메일 모의)
+        working-directory: apps-script
+        run: for t in test/*.js; do echo "== $t"; node "$t" || exit 1; done
+      - name: 미국 점수 시험(Python)
+        run: python -m unittest discover -s tests -v

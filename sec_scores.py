@@ -60,6 +60,31 @@ def http_get(url, ua, accept_json=True, tries=3, min_gap=0.13):
             raise
     return None
 
+def checkpoint(state, **kw):
+    """진행 상황을 out/status.json에 쓰고, GitHub Actions 안이면 바로 올린다(밖에서 진행을 볼 수 있게)."""
+    os.makedirs('out', exist_ok=True)
+    d = {'state': state, 'at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')}
+    d.update(kw); d['log_tail'] = LOG[-15:]
+    json.dump(d, open('out/status.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        import subprocess
+        subprocess.run('git add out/status.json && (git diff --cached --quiet || git commit -q -m "진행: %s") && git pull -q --rebase && git push -q' % state,
+                       shell=True, check=False)
+
+YAHOO_FAILS = [0]
+def yahoo_chart(t):
+    """Yahoo 월봉. 막히면(429 등) 기다리지 않고 None. 연속 25번 실패하면 이번 실행에서는 더 묻지 않는다."""
+    if YAHOO_FAILS[0] >= 25:
+        return None
+    try:
+        d = http_get('https://query1.finance.yahoo.com/v8/finance/chart/%s?range=11y&interval=1mo&events=split' % t,
+                     'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', tries=1, min_gap=0.4)
+        px = yahoo_yearend(json.loads(d)) if d else None
+    except Exception:
+        px = None
+    YAHOO_FAILS[0] = 0 if px else YAHOO_FAILS[0] + 1
+    return px
+
 def sec_json(path):
     d = http_get(SEC + path if path.startswith('/') else path, UA_SEC)
     return json.loads(d) if d else None
@@ -497,6 +522,7 @@ def main():
         if not is_must:
             n_normal += 1
     log('후보', len(chosen))
+    checkpoint('running', done=0, total=len(chosen))
 
     results = []
     for i, (pick, fl, is_must) in enumerate(chosen):
@@ -511,19 +537,16 @@ def main():
             cf = sec_json('/api/xbrl/companyfacts/CIK%010d.json' % int(cik))
             if not cf:
                 uni_rows.append(['US', t, name, cik, ex, fl or '', '', '제외', 'Y', 'XBRL 재무 없음', '', today]); continue
-            px = None
-            try:
-                ych = http_get('https://query1.finance.yahoo.com/v8/finance/chart/%s?range=11y&interval=1mo&events=split' % t, 'Mozilla/5.0 (X11; Linux x86_64) StockWatch', min_gap=0.4)
-                px = yahoo_yearend(json.loads(ych)) if ych else None
-            except Exception as e:
-                px = None
+            px = yahoo_chart(t)
             m = company_metrics(cf, px)
             results.append({'pick': pick, 'float': fl, 'sic': str(sic), 'm': m, 'px': px, 'fin': is_financial(sic)})
         except Exception as e:
             log('실패', t, repr(e)[:160])
             uni_rows.append(['US', t, name, cik, ex, fl or '', '', '제외', 'Y', '수집 실패', '', today])
         if (i + 1) % 100 == 0:
-            log('진행', i + 1, '/', len(chosen), '·', int(time.time() - started), '초')
+            log('진행', i + 1, '/', len(chosen), '·', int(time.time() - started), '초 · 가격 받은 회사', sum(1 for r in results if r['px']))
+            if (i + 1) % 300 == 0:
+                checkpoint('running', done=i + 1, total=len(chosen))
 
     results.sort(key=lambda r: -(r['float'] or 0))
     keep, extra = [], []
@@ -587,7 +610,7 @@ def main():
     with open('out/us_universe.csv', 'w', newline='', encoding='utf-8') as fh:
         w = csv.writer(fh); w.writerow(UNI_HEAD); w.writerows(uni_rows)
     n_rank = sum(1 for x in out if x[5] == '순위')
-    status = {'as_of': today, 'scored': len(out), 'ranked': n_rank, 'excluded': sum(1 for u in uni_rows if u[8] == 'Y'),
+    status = {'state': 'done', 'as_of': today, 'scored': len(out), 'ranked': n_rank, 'excluded': sum(1 for u in uni_rows if u[8] == 'Y'),
               'with_price': sum(1 for r in results if r['px']), 'seconds': int(time.time() - started), 'log_tail': LOG[-30:]}
     json.dump(status, open('out/status.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     log('끝', json.dumps({k: v for k, v in status.items() if k != 'log_tail'}, ensure_ascii=False))

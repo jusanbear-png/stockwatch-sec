@@ -10,7 +10,7 @@ permissions:
   contents: write
 concurrency:
   group: sec-scores
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,8 +20,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: 시작 표시
+        run: |
+          git config user.name "stockwatch-bot"
+          git config user.email "actions@users.noreply.github.com"
+          mkdir -p out
+          echo "{\"state\": \"started\", \"at\": \"$(date -u +%FT%TZ)\"}" > out/status.json
+          git add out/status.json && git commit -q -m "시작 $(date -u +%F)" && git push -q || echo "시작 표시 올리기 실패(권한 확인)"
       - name: 단위 시험
-        run: python -m unittest discover -s tests -v
+        shell: bash
+        run: python -m unittest discover -s tests -v 2>&1 | tee out/test_log.txt
       - name: SEC 자료 받기와 점수 계산
         env:
           SEC_EMAIL: ${{ secrets.SEC_EMAIL }}
@@ -29,8 +37,7 @@ jobs:
       - name: 결과 올리기
         if: always()
         run: |
-          git config user.name "stockwatch-bot"
-          git config user.email "actions@users.noreply.github.com"
           git add out/ || true
           git diff --cached --quiet || git commit -m "미국 점수 갱신 $(date -u +%F)"
+          git pull -q --rebase || true
           git push || true

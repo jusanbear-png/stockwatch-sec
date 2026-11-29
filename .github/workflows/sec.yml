@@ -20,6 +20,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: 패키지 설치
+        run: pip install -q yfinance
       - name: 시작 표시
         run: |
           git config user.name "stockwatch-bot"

@@ -85,6 +85,60 @@ def yahoo_chart(t):
     YAHOO_FAILS[0] = 0 if px else YAHOO_FAILS[0] + 1
     return px
 
+def yf_frame_to_px(df):
+    """yfinance 월봉 표(Close, Stock Splits) → {'price', 'yearend': {'YYYY-MM': 분할 전 원래 종가}, 'months'}"""
+    if df is None or 'Close' not in df:
+        return None
+    close = df['Close']
+    splits = df['Stock Splits'] if 'Stock Splits' in df else None
+    idx = list(close.index)
+    sp = []
+    if splits is not None:
+        for d, v in splits.items():
+            if v and v == v and v > 0:
+                sp.append((d, float(v)))
+    out = {}
+    last = None
+    for d in idx:
+        c = close[d]
+        if c is None or c != c:
+            continue
+        factor = 1.0
+        for sd, ratio in sp:
+            if sd > d:
+                factor *= ratio
+        out[d.strftime('%Y-%m')] = float(c) * factor
+        last = float(c)
+    if not out:
+        return None
+    return {'price': last, 'yearend': out, 'months': len(out)}
+
+def prices_yf(tickers):
+    """yfinance로 월봉을 100개씩 묶어 받는다. 실패하면 빈 사전"""
+    try:
+        import yfinance as yf
+    except Exception as e:
+        log('yfinance 없음', repr(e)[:80]); return {}
+    out = {}
+    start = (dt.date.today() - dt.timedelta(days=365 * 11 + 30)).isoformat()
+    for k in range(0, len(tickers), 100):
+        batch = tickers[k:k + 100]
+        try:
+            data = yf.download(batch, start=start, interval='1mo', actions=True, auto_adjust=False, group_by='ticker', threads=True, progress=False)
+        except Exception as e:
+            log('yfinance 실패', k, repr(e)[:120]); continue
+        for t in batch:
+            try:
+                df = data[t] if len(batch) > 1 or t in getattr(data.columns, 'levels', [[]])[0] else data
+                px = yf_frame_to_px(df.dropna(how='all'))
+                if px:
+                    out[t] = px
+            except Exception:
+                pass
+        log('yfinance', k + len(batch), '/', len(tickers), '· 받은 종목', len(out))
+        time.sleep(2)
+    return out
+
 def sec_json(path):
     d = http_get(SEC + path if path.startswith('/') else path, UA_SEC)
     return json.loads(d) if d else None
@@ -522,7 +576,8 @@ def main():
         if not is_must:
             n_normal += 1
     log('후보', len(chosen))
-    checkpoint('running', done=0, total=len(chosen))
+    yfpx = prices_yf([c[0][2] for c in chosen])
+    checkpoint('running', done=0, total=len(chosen), prices=len(yfpx))
 
     results = []
     for i, (pick, fl, is_must) in enumerate(chosen):
@@ -537,7 +592,7 @@ def main():
             cf = sec_json('/api/xbrl/companyfacts/CIK%010d.json' % int(cik))
             if not cf:
                 uni_rows.append(['US', t, name, cik, ex, fl or '', '', '제외', 'Y', 'XBRL 재무 없음', '', today]); continue
-            px = yahoo_chart(t)
+            px = yfpx.get(t) or yahoo_chart(t)
             m = company_metrics(cf, px)
             results.append({'pick': pick, 'float': fl, 'sic': str(sic), 'm': m, 'px': px, 'fin': is_financial(sic)})
         except Exception as e:

@@ -29,6 +29,7 @@ class Main(unittest.TestCase):
                 return json.dumps({'chart': {'result': [{'meta': {'regularMarketPrice': 30.0}, 'timestamp': [1700000000 + 2600000 * i for i in range(30)], 'indicators': {'quote': [{'close': [20.0] * 30}]}}]}}).encode()
             raise AssertionError(url)
         S.http_get = fake
+        S.prices_yf = lambda tickers: {}
         try:
             S.main()
             rows = list(csv.DictReader(open('out/us_scores.csv', encoding='utf-8')))

@@ -1,0 +1,38 @@
+test_exclude (test_core.Core.test_exclude) ... ok
+test_financial (test_core.Core.test_financial) ... ok
+test_fys (test_core.Core.test_fys) ... ok
+test_metrics_and_judge (test_core.Core.test_metrics_and_judge) ... ok
+test_no_price (test_core.Core.test_no_price) ... ok
+test_shares_sum_classes (test_core.Core.test_shares_sum_classes) ... ok
+test_ttm (test_core.Core.test_ttm) ... ok
+test_yahoo_split_unadjust (test_core.Core.test_yahoo_split_unadjust) ... ok
+test_zero_return (test_core.Core.test_zero_return) ... ok
+test_full_run_with_fake_network (test_main.Main.test_full_run_with_fake_network) ... /home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:491: ResourceWarning: unclosed file <_io.TextIOWrapper name='config.json' mode='r' encoding='utf-8'>
+  cfg = json.load(open('config.json', encoding='utf-8'))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+SEC 종목 7 · Nasdaq Trader 6 · 유동 시가 있는 회사 4
+후보 5
+/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:68: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/status.json' mode='w' encoding='utf-8'>
+  json.dump(d, open('out/status.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+fatal: not a git repository (or any of the parent directories): .git
+수집 3 · 범위 밖으로 뺀 회사 0
+/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:615: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/status.json' mode='w' encoding='utf-8'>
+  json.dump(status, open('out/status.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+끝 {"state": "done", "as_of": "2026-11-29", "scored": 3, "ranked": 0, "excluded": 2, "with_price": 3, "seconds": 0}
+/home/runner/work/stockwatch-sec/stockwatch-sec/tests/test_main.py:34: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/us_scores.csv' mode='r' encoding='utf-8'>
+  rows = list(csv.DictReader(open('out/us_scores.csv', encoding='utf-8')))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/runner/work/stockwatch-sec/stockwatch-sec/tests/test_main.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/us_universe.csv' mode='r' encoding='utf-8'>
+  uni = list(csv.DictReader(open('out/us_universe.csv', encoding='utf-8')))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/runner/work/stockwatch-sec/stockwatch-sec/tests/test_main.py:36: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/status.json' mode='r' encoding='utf-8'>
+  st = json.load(open('out/status.json', encoding='utf-8'))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.230s
+
+OK

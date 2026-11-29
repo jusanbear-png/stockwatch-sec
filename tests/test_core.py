@@ -131,3 +131,14 @@ class Core(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class V07(unittest.TestCase):
+    def test_merge_facts_adds_old_cik_history(self):
+        new = {'facts': {'us-gaap': {'Revenues': {'units': {'USD': [{'accn': 'n1', 'end': '2026-09-30', 'start': '2026-07-01', 'val': 5}]}}}}}
+        old = {'facts': {'us-gaap': {'Revenues': {'units': {'USD': [{'accn': 'o1', 'end': '2025-12-31', 'start': '2025-01-01', 'val': 20}]}}},
+                         'dei': {'EntityCommonStockSharesOutstanding': {'units': {'shares': [{'accn': 'o1', 'end': '2026-02-01', 'val': 7}]}}}}}
+        m = S.merge_facts(new, old)
+        self.assertEqual(len(m['facts']['us-gaap']['Revenues']['units']['USD']), 2)
+        self.assertIn('dei', m['facts'])
+        self.assertEqual(len(S.merge_facts(m, old)['facts']['us-gaap']['Revenues']['units']['USD']), 2, '중복은 다시 넣지 않음')

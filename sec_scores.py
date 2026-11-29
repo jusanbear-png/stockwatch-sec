@@ -151,6 +151,22 @@ def sec_json(path):
     d = http_get(SEC + path if path.startswith('/') else path, UA_SEC)
     return json.loads(d) if d else None
 
+def merge_facts(cf, old):
+    """법인 이전(새 CIK) 회사: 옛 CIK의 재무 사실을 이어 붙인다(같은 개념·단위의 목록을 합침, 중복 사실은 뺌)."""
+    if not old:
+        return cf
+    if not cf:
+        return old
+    for tax, concepts in (old.get('facts') or {}).items():
+        dst = cf.setdefault('facts', {}).setdefault(tax, {})
+        for name, body in concepts.items():
+            d = dst.setdefault(name, {'units': {}})
+            for unit, arr in (body.get('units') or {}).items():
+                cur = d.setdefault('units', {}).setdefault(unit, [])
+                seen = {(x.get('accn'), x.get('end'), x.get('start'), x.get('val')) for x in cur}
+                cur.extend(x for x in arr if (x.get('accn'), x.get('end'), x.get('start'), x.get('val')) not in seen)
+    return cf
+
 # ------------------------------------------------------------
 # 2. 순수 계산(시험 대상)
 # ------------------------------------------------------------
@@ -281,6 +297,7 @@ C = {
     'da': ['DepreciationDepletionAndAmortization', 'DepreciationAndAmortization', 'DepreciationAmortizationAndAccretionNet'],
     'div': ['PaymentsOfDividendsCommonStock', 'PaymentsOfDividends'],
     'bb': ['PaymentsForRepurchaseOfCommonStock'],
+    'iss': ['ProceedsFromIssuanceOfCommonStock', 'ProceedsFromStockOptionsExercised'],
     'eqp': ['StockholdersEquity'],
     'cash': ['CashAndCashEquivalentsAtCarryingValue', 'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents', 'Cash'],
 }
@@ -381,11 +398,13 @@ def company_metrics(cf, px):
     m['rev3'] = [fyv('rev', 0), fyv('rev', 3)]
     rets = []
     for i in range(3):
-        d, b = fyv('div', i), fyv('bb', i)
+        d, b, iss = fyv('div', i), fyv('bb', i), fyv('iss', i)
         has_cf = fyv('cfo', i) is not None
         if d is None and has_cf: d = 0.0
         if b is None and has_cf: b = 0.0
-        rets.append(None if d is None or b is None else abs(d) + abs(b))
+        if iss is None: iss = 0.0                  # 발행 대금 미보고 = 0으로 봄(해석)
+        # v0.7: 순자사주 = 매입 − 주식 발행 대금(스톡옵션 행사 등), 0 아래로는 내리지 않음(G05)
+        rets.append(None if d is None or b is None else abs(d) + max(abs(b) - abs(iss), 0.0))
     m['ret'] = rets
     # 밸류: 시가총액 = 가격 × 발행주식수(dei, 종류주 합산)
     sh = shares_series(cf)
@@ -562,7 +581,10 @@ def main():
     UA_SEC = 'StockWatch personal research ' + email
     cfg = json.load(open('config.json', encoding='utf-8'))
     N = int(cfg.get('universe_n', 1000))
-    must = [norm_t(t) for t in cfg.get('must_include', [])]
+    # v0.7: 보유·관심 티커는 공개 저장소에 적지 않고 비밀값 EXTRA_TICKERS(쉼표 구분)로 받는다(G17)
+    extra = [x for x in os.environ.get('EXTRA_TICKERS', '').replace(' ', '').split(',') if x]
+    must = [norm_t(t) for t in extra + list(cfg.get('must_include', []))]
+    aliases = {norm_t(k): [int(c) for c in v] for k, v in (cfg.get('ticker_aliases') or {}).items()}
     started = time.time()
     today = dt.date.today().isoformat()
 
@@ -582,6 +604,8 @@ def main():
     for cik, lst in by_cik.items():
         pick = next((r for r in lst if r[2] in must), None) or next((r for r in lst if r[2] in nt and nt[r[2]]['etf'] != 'Y'), None) or lst[0]
         fl = floats.get(int(cik))
+        if not fl:                                   # 새 CIK라 유동 시가 공시가 아직 없으면 옛 CIK 값(G25)
+            fl = next((floats.get(c) for c in aliases.get(pick[2], []) if floats.get(c)), None)
         cands.append((pick, fl[0] if fl else None, pick[2] in must))
     cands.sort(key=lambda x: -(x[1] or 0))
     chosen, uni_rows, n_normal = [], [], 0
@@ -608,6 +632,9 @@ def main():
             if why and not is_must:
                 uni_rows.append(['US', t, name, cik, ex, fl or '', '', '제외', 'Y', why, '', today]); continue
             cf = sec_json('/api/xbrl/companyfacts/CIK%010d.json' % int(cik))
+            for old_cik in aliases.get(t, []):
+                if old_cik != int(cik):
+                    cf = merge_facts(cf, sec_json('/api/xbrl/companyfacts/CIK%010d.json' % old_cik))
             if not cf:
                 uni_rows.append(['US', t, name, cik, ex, fl or '', '', '제외', 'Y', 'XBRL 재무 없음', '', today]); continue
             px = yfpx.get(t) or yahoo_chart(t)
@@ -690,7 +717,7 @@ def main():
         w = csv.writer(fh); w.writerow(UNI_HEAD); w.writerows(uni_rows)
     n_rank = sum(1 for x in out if x[5] == '순위')
     diag = {r['pick'][2]: r['m'].get('diag') for r in results if r['pick'][2] in must}
-    status = {'state': 'done', 'diag': diag, 'as_of': today, 'scored': len(out), 'ranked': n_rank, 'excluded': sum(1 for u in uni_rows if u[8] == 'Y'),
+    status = {'state': 'done', 'finished_at': dt.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'), 'diag': diag, 'as_of': today, 'scored': len(out), 'ranked': n_rank, 'excluded': sum(1 for u in uni_rows if u[8] == 'Y'),
               'with_price': sum(1 for r in results if r['px']), 'seconds': int(time.time() - started), 'log_tail': LOG[-30:]}
     json.dump(status, open('out/status.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     log('끝', json.dumps({k: v for k, v in status.items() if k != 'log_tail'}, ensure_ascii=False))

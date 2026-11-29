@@ -1,6 +1,11 @@
 {
-  "universe_n": 1000,
-  "must_include": ["GOOG", "AMAT"],
-  "sector_min_n": 5,
-  "_note": "must_include: 보유·관심 미국 종목(순위와 상관없이 넣음). universe_n: 유동 시가 상위 몇 개"
+ "universe_n": 1000,
+ "must_include": [],
+ "sector_min_n": 5,
+ "_note": "must_include는 비워 둠: 보유·관심 미국 티커는 GitHub 비밀값 EXTRA_TICKERS(쉼표 구분)로 넣음. ticker_aliases: 법인 이전으로 CIK가 바뀐 회사의 옛 CIK(재무·유동 시가 이어 붙임). universe_n: 유동 시가 상위 몇 개",
+ "ticker_aliases": {
+  "XOM": [
+   34088
+  ]
+ }
 }

@@ -7,7 +7,7 @@ class Main(unittest.TestCase):
     def test_full_run_with_fake_network(self):
         tmp = tempfile.mkdtemp(); cwd = os.getcwd()
         shutil.copy(os.path.join(cwd, 'config.json'), tmp)
-        os.chdir(tmp); os.environ['SEC_EMAIL'] = 'me@example.com'
+        os.chdir(tmp); os.environ['SEC_EMAIL'] = 'me@example.com'; os.environ['EXTRA_TICKERS'] = 'GOOG'
         tick = {'fields': ['cik', 'name', 'ticker', 'exchange'], 'data': [
             [1, 'Alpha', 'AAA', 'Nasdaq'], [2, 'Beta Fund', 'BBB', 'NYSE'], [3, 'Gamma Bank', 'GGG', 'NYSE'], [4, 'Otc Co', 'OOO', 'OTC'],
             [5, 'Google', 'GOOGL', 'Nasdaq'], [5, 'Google', 'GOOG', 'Nasdaq'], [6, 'Foreign', 'FFF', 'NYSE']]}

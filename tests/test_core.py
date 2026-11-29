@@ -175,3 +175,11 @@ class V073(unittest.TestCase):
     def test_shares_merge_and_major(self):
         self.assertEqual(S.major_sector_us('2834'), '바이오·헬스케어'); self.assertEqual(S.major_sector_us('3674'), '반도체·IT')
         self.assertEqual(S.major_sector_us('6022'), '금융'); self.assertEqual(S.major_sector_us('6798'), '건설·운송·인프라')
+
+
+class V074(unittest.TestCase):
+    def test_fill_na(self):
+        sf, filled = S.fill_na({'P1': 1, 'P2': 'N/A', 'Q2': 'N/A'}, lambda k: 0.6 if k == 'P2' else None)
+        self.assertEqual(filled, ['P2']); self.assertEqual(sf['P2'], 0.6); self.assertEqual(sf['Q2'], 'N/A')
+    def test_head_len(self):
+        self.assertEqual(len(S.SCORE_HEAD), 61)

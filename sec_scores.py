@@ -24,7 +24,7 @@ SEC = 'https://data.sec.gov'
 UA_SEC = None
 LOG = []
 
-SCORING_VER = 'v0.7.3'   # 한국 Fund v0.7.3과 같은 연속 점수식
+SCORING_VER = 'v0.7.4'   # 한국 Fund v0.7.4와 같은 연속 점수식(모르는 조건은 동종 중앙값)
 
 def log(*a):
     s = ' '.join(str(x) for x in a)
@@ -557,6 +557,19 @@ def score_continuous(m, sector_roe, fin, sc, sec_per=None, sec_pbr=None):
         return {'F1': S['P1'], 'F2': S['P2'], 'F3': S['V2'], 'F4': S['S1']}
     return S
 
+def fill_na(S, peer):
+    """v0.7.4: 모르는 조건(N/A)만 동종 중앙값으로 채운다. 돌려줌 (채운 S, 채운 조건 목록). 한국 FLib.fillNA와 같음"""
+    out, filled = {}, []
+    for k, v in S.items():
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = v; continue
+        p = peer(k)
+        if p is not None:
+            out[k] = p; filled.append(k)
+        else:
+            out[k] = v
+    return out, filled
+
 CATS = {
     'general': [('수익성', ['P1', 'P2']), ('이익의 질·재무', ['Q1', 'Q2']), ('성장성', ['G1', 'G2']), ('저평가', ['V1', 'V2']), ('주주환원', ['S1', 'S2'])],
     'financial': [('수익성', ['F1', 'F2']), ('저평가', ['F3']), ('주주환원', ['F4'])],
@@ -628,7 +641,8 @@ def yahoo_yearend(chart):
 SCORE_HEAD = ['market', 'code', 'name', 'sector', 'type', 'status', 'total', 'rank_pct', 'sector_rank', 'sub_profit', 'sub_quality', 'sub_growth', 'sub_value', 'sub_return', 'judged',
     'P1_흑자3년', 'P2_ROE섹터이상', 'Q1_현금흐름≥순이익', 'Q2_순차입금EBITDA', 'G1_매출3년성장', 'G2_매출가속', 'V1_PER하위30', 'V2_PBR하위30', 'S1_주주환원40', 'S2_환원유지증가',
     'F1_흑자3년', 'F2_ROE업종이상', 'F3_PBR하위30', 'F4_주주환원40',
-    'roe', 'per_now', 'pbr_now', 'per_pct', 'pbr_pct', 'netdebt_ebitda', 'shr', 'rev_ttm', 'ni_ttm', 'fs_div', 'latest_report', 'mcap_asof', 'sector_n', 'badge', 'note']
+    'roe', 'per_now', 'pbr_now', 'per_pct', 'pbr_pct', 'netdebt_ebitda', 'shr', 'rev_ttm', 'ni_ttm', 'fs_div', 'latest_report', 'mcap_asof', 'sector_n', 'badge', 'note',
+    'total_known', 'total_max', 'na_filled'] + ['s_' + k for k in ('P1', 'P2', 'Q1', 'Q2', 'G1', 'G2', 'V1', 'V2', 'S1', 'S2', 'F1', 'F2', 'F3', 'F4')]
 UNI_HEAD = ['market', 'code', 'name', 'cik', 'exchange', 'float_usd', 'mcap_usd', 'rank', 'excluded', 'exclude_reason', 'listed_1y', 'as_of']
 
 def load_nasdaq_trader():
@@ -782,6 +796,27 @@ def main():
         r['J'] = judge(r['m'], sroe, r['fin'], sc['value_pct'], sc['shr_min'], sc['nd_max'], sp, sb)
         r['S'] = score_continuous(r['m'], sroe, r['fin'], sc, sp, sb)
         r['T'] = total(r['S'], 'financial' if r['fin'] else 'general', int(sc['min_judged']), int(sc['max_empty_cats']))
+    # v0.7.4: 조건별 동종 중앙값(업종 → 대분류 → 같은 점수 종류 전체)으로 모르는 조건을 채워 순위용 총점 계산
+    cm = {}
+    for r in results:
+        ty = 'F' if r['fin'] else 'G'
+        for k, v in r['S'].items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                for key in ('s:' + r['gkey'], 'm:' + ty + r['major'], 'a:' + ty):
+                    cm.setdefault((key, k), []).append(v)
+    for r in results:
+        ty = 'F' if r['fin'] else 'G'
+        def peer(k, r=r, ty=ty):
+            for key in ('s:' + r['gkey'], 'm:' + ty + r['major'], 'a:' + ty):
+                a = cm.get((key, k), [])
+                if len(a) >= min_n:
+                    return median(a)
+            return None
+        sf, filled = fill_na(r['S'], peer)
+        typ = 'financial' if r['fin'] else 'general'
+        tk = r['T']; tf = total(sf, typ, int(sc['min_judged']), int(sc['max_empty_cats']))
+        r['Tk'], r['filled'] = tk, filled
+        r['T'] = (tf[0], tk[1], tk[2], None if tk[3] is None else tf[3])
         px = r['px']
         r['listed_1y'] = (px['months'] >= 12) if px else None
     for typ in (True, False):
@@ -815,7 +850,9 @@ def main():
                    + [J.get(k, '') for k in ('P1', 'P2', 'Q1', 'Q2', 'G1', 'G2', 'V1', 'V2')] + [J.get(k, '') for k in ('S1', 'S2')] + [J.get(k, '') for k in ('F1', 'F2', 'F3', 'F4')]
                    + [f3(m.get('roe')), f3(m.get('per_now')), f3(m.get('pbr_now')), f3(m.get('per_pct')), f3(m.get('pbr_pct')), f3(nde), f3(shr),
                       'N/A' if m.get('rev_ttm') is None else round(m['rev_ttm']), 'N/A' if m.get('ni_ttm') is None else round(m['ni_ttm']),
-                      'US-GAAP', rep, today, r['sector_n'], SCORING_VER + ' 점수(10점)·추정경계', '; '.join(notes)])
+                      'US-GAAP', rep, today, r['sector_n'], SCORING_VER + ' 점수(10점)·모르는 조건은 동종 중앙값', '; '.join(notes)]
+                   + ['' if r['Tk'][3] is None else r['Tk'][3], '' if r['Tk'][3] is None else round(r['Tk'][3] + ((4 if r['fin'] else 10) - judged), 1), ','.join(r['filled'])]
+                   + [('' if k not in r['S'] else ('N/A' if not isinstance(r['S'][k], (int, float)) else round(r['S'][k], 3))) for k in ('P1', 'P2', 'Q1', 'Q2', 'G1', 'G2', 'V1', 'V2', 'S1', 'S2', 'F1', 'F2', 'F3', 'F4')])
         uni_rows.append(['US', t, name, cik, ex, r['float'] or '', round(m['mcap']) if m.get('mcap') else '', rank + 1, '', '', 'Y' if r['listed_1y'] else ('N' if r['listed_1y'] is False else '?'), today])
     # 순위 행이 먼저 오게
     out.sort(key=lambda x: (x[5] != '순위', -(x[6] if isinstance(x[6], (int, float)) else -1)))

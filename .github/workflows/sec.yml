@@ -1,0 +1,36 @@
+name: SEC 재무 점수(미국)
+on:
+  schedule:
+    - cron: '0 22 * * 0'        # 매주 일요일 22:00 UTC = 월요일 07:00 한국 시각
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['sec_scores.py', 'config.json', '.github/workflows/sec.yml']
+permissions:
+  contents: write
+concurrency:
+  group: sec-scores
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 단위 시험
+        run: python -m unittest discover -s tests -v
+      - name: SEC 자료 받기와 점수 계산
+        env:
+          SEC_EMAIL: ${{ secrets.SEC_EMAIL }}
+        run: python sec_scores.py
+      - name: 결과 올리기
+        if: always()
+        run: |
+          git config user.name "stockwatch-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add out/ || true
+          git diff --cached --quiet || git commit -m "미국 점수 갱신 $(date -u +%F)"
+          git push || true

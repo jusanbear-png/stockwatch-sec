@@ -1,0 +1,6 @@
+{
+  "universe_n": 1000,
+  "must_include": ["GOOG", "AMAT"],
+  "sector_min_n": 5,
+  "_note": "must_include: 보유·관심 미국 종목(순위와 상관없이 넣음). universe_n: 유동 시가 상위 몇 개"
+}

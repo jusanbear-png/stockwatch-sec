@@ -1,0 +1,117 @@
+import os, sys, unittest
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+import sec_scores as S
+
+def fact(start, end, val, form='10-K', filed='2026-02-01', fp='FY'):
+    d = {'end': end, 'val': val, 'form': form, 'filed': filed, 'fp': fp, 'accn': 'a-' + end + form}
+    if start:
+        d['start'] = start
+    return d
+
+def make_cf(div_zero=False):
+    """매년 매출 10% 성장, 순이익 흑자, 순현금. 회계연도 = 달력 연도. 2026년 9개월 누적 있음."""
+    g = {}
+    def add(c, f):
+        g.setdefault(c, {'units': {'USD': []}})['units']['USD'].append(f)
+    for i, y in enumerate(range(2016, 2026)):
+        k = 1 + 0.1 * i
+        s, e = '%d-01-01' % y, '%d-12-31' % y
+        add('Revenues', fact(s, e, 1000 * k))
+        add('OperatingIncomeLoss', fact(s, e, 200 * k))
+        add('NetIncomeLoss', fact(s, e, 100 * k))
+        add('ProfitLoss', fact(s, e, 110 * k))
+        add('NetCashProvidedByUsedInOperatingActivities', fact(s, e, 150 * k))
+        add('DepreciationDepletionAndAmortization', fact(s, e, 50 * k))
+        if not div_zero:
+            add('PaymentsOfDividendsCommonStock', fact(s, e, 40 * k))
+            add('PaymentsForRepurchaseOfCommonStock', fact(s, e, 20 * k))
+        add('StockholdersEquity', fact(None, e, 800 * k))
+        add('CashAndCashEquivalentsAtCarryingValue', fact(None, e, 300))
+        add('LongTermDebt', fact(None, e, 100))
+    # 9개월 누적(올해 가속: +30%, 작년 +10%, 재작년 +5%)
+    for (y, rev) in ((2026, 1560), (2025, 1200), (2024, 1090), (2023, 1040)):
+        s, e = '%d-01-01' % y, '%d-09-30' % y
+        add('Revenues', fact(s, e, rev, '10-Q', '%d-11-01' % y, 'Q3'))
+        add('NetIncomeLoss', fact(s, e, rev / 10, '10-Q', '%d-11-01' % y, 'Q3'))
+        add('OperatingIncomeLoss', fact(s, e, rev / 5, '10-Q', '%d-11-01' % y, 'Q3'))
+        add('DepreciationDepletionAndAmortization', fact(s, e, rev / 20, '10-Q', '%d-11-01' % y, 'Q3'))
+    add('StockholdersEquity', fact(None, '2026-09-30', 2000, '10-Q', '2026-11-01', 'Q3'))
+    add('CashAndCashEquivalentsAtCarryingValue', fact(None, '2026-09-30', 400, '10-Q', '2026-11-01', 'Q3'))
+    add('LongTermDebt', fact(None, '2026-09-30', 50, '10-Q', '2026-11-01', 'Q3'))
+    dei = {'EntityCommonStockSharesOutstanding': {'units': {'shares': [
+        {'end': '%d-01-31' % (y + 1), 'val': 10.0, 'form': '10-K', 'accn': 'x%d' % y} for y in range(2016, 2026)] + [
+        {'end': '2026-10-20', 'val': 6.0, 'form': '10-Q', 'accn': 'q1'}, {'end': '2026-10-20', 'val': 4.0, 'form': '10-Q', 'accn': 'q1'}]}}}
+    return {'facts': {'us-gaap': g, 'dei': dei}}
+
+class Core(unittest.TestCase):
+    def test_fys(self):
+        self.assertEqual(S.fiscal_year_ends(make_cf())[:3], ['2025-12-31', '2024-12-31', '2023-12-31'])
+
+    def test_ttm(self):
+        cf = make_cf(); fys = S.fiscal_year_ends(cf)
+        d = S.durations(cf, S.C['rev'])
+        t = S.ttm_series(d, fys)
+        self.assertAlmostEqual(t[0], 1900 + 1560 - 1200)
+        self.assertAlmostEqual(t[1], 1800 + 1200 - 1090)
+        self.assertAlmostEqual(t[2], 1700 + 1090 - 1040)
+
+    def test_shares_sum_classes(self):
+        sh = S.shares_series(make_cf())
+        self.assertEqual(sh['2026-10-20'], 10.0)
+
+    def test_metrics_and_judge(self):
+        cf = make_cf()
+        # 해마다 PER 20배가 되도록 연말 가격 = 20 × 순이익 ÷ 10주, 지금은 PER 15배
+        ye = {'%d-12' % y: 20 * 100 * (1 + 0.1 * (y - 2016)) / 10 for y in range(2016, 2026)}
+        ni_ttm = 190 + 156 - 120
+        px = {'price': 15 * ni_ttm / 10, 'yearend': ye, 'months': 130}
+        m = S.company_metrics(cf, px)
+        self.assertAlmostEqual(m['ni_ttm'], ni_ttm)
+        self.assertAlmostEqual(m['per_now'], 15)
+        self.assertEqual(m['per_pct'], 0.0)
+        self.assertEqual(m['debt_now'], 50); self.assertEqual(m['cash_now'], 400)
+        J = S.judge(m, 0.05, False)
+        self.assertEqual(J, {'P1': 1, 'P2': 1, 'Q1': 1, 'Q2': 1, 'G1': 1, 'G2': 1, 'V1': 1, 'V2': 1, 'S1': 1, 'S2': 1})
+        subs, judged, ok, tot = S.total(J, 'general')
+        self.assertTrue(ok); self.assertEqual(tot, 100); self.assertEqual(judged, 10)
+
+    def test_no_price(self):
+        m = S.company_metrics(make_cf(), None)
+        J = S.judge(m, None, False)
+        self.assertEqual(J['V1'], 'N/A'); self.assertEqual(J['P2'], 'N/A')
+        subs, judged, ok, tot = S.total(J, 'general')
+        self.assertFalse(ok)          # 저평가 분류가 비면 순위에서 빠짐
+
+    def test_zero_return(self):
+        m = S.company_metrics(make_cf(div_zero=True), None)
+        J = S.judge(m, None, False)
+        self.assertEqual(J['S1'], 0); self.assertEqual(J['S2'], 0)
+
+    def test_financial(self):
+        self.assertTrue(S.is_financial('6022')); self.assertFalse(S.is_financial('6798')); self.assertFalse(S.is_financial(''))
+        J = S.judge(S.company_metrics(make_cf(), None), 0.05, True)
+        self.assertEqual(set(J), {'F1', 'F2', 'F3', 'F4'})
+
+    def test_exclude(self):
+        nt = {'name': 'Apple Inc. - Common Stock', 'etf': 'N', 'test': 'N', 'fin_status': 'N'}
+        r = (320193, 'Apple', 'AAPL', 'Nasdaq')
+        self.assertEqual(S.exclude_reason(r, nt, '3571', {'10-K'}), '')
+        self.assertEqual(S.exclude_reason(r, None, '3571', {'10-K'}), '거래소 목록에 없음(장외 등)')
+        self.assertEqual(S.exclude_reason(r, dict(nt, etf='Y'), '', set()), 'ETF')
+        self.assertEqual(S.exclude_reason(r, nt, '6798', {'10-K'}), '리츠')
+        self.assertEqual(S.exclude_reason(r, nt, '3571', {'20-F', '6-K'}), '외국 발행인(20-F·40-F)')
+        self.assertTrue(S.exclude_reason(r, dict(nt, name='Foo Corp 6.5% Preferred'), '', {'10-K'}))
+
+    def test_yahoo_split_unadjust(self):
+        import calendar, datetime as dt
+        ts = [calendar.timegm(dt.date(2023, 12, 1).timetuple()), calendar.timegm(dt.date(2025, 12, 1).timetuple())]
+        split_t = calendar.timegm(dt.date(2024, 6, 10).timetuple())
+        ch = {'chart': {'result': [{'meta': {'regularMarketPrice': 120}, 'timestamp': ts, 'indicators': {'quote': [{'close': [50.0, 110.0]}]},
+               'events': {'splits': {str(split_t): {'date': split_t, 'numerator': 10, 'denominator': 1}}}}]}}
+        y = S.yahoo_yearend(ch)
+        self.assertEqual(y['yearend']['2023-12'], 500.0)    # 분할 전 원래 가격으로 되돌림
+        self.assertEqual(y['yearend']['2025-12'], 110.0)
+        self.assertEqual(y['price'], 120)
+
+if __name__ == '__main__':
+    unittest.main()

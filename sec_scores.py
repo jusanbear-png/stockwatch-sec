@@ -1,0 +1,605 @@
+#!/usr/bin/env python3
+"""
+미국 1차 범위 재무 점수 (종목감시 프로그램 4단계의 미국판)
+
+GitHub Actions에서 주 1회 돌린다. 구글 Apps Script는 SEC가 막기 때문에(User-Agent를 바꿀 수 없음)
+SEC 공식 자료(data.sec.gov)를 여기서 받아 점수를 매기고, 결과 CSV를 저장소에 올린다.
+구글 시트(Apps Script)는 그 CSV만 읽는다.
+
+자료
+  - 종목 목록: SEC company_tickers_exchange.json + Nasdaq Trader 종목 목록(ETF·시험 종목·재무 상태 표시)
+  - 순위: SEC frames dei:EntityPublicFloat(공시된 유동 시가, 최근 값) — 시가총액 대신 쓰는 순위 기준(해석)
+  - 재무: SEC companyfacts(XBRL), 업종·제출 양식: SEC submissions
+  - 가격: Yahoo Finance 월봉(공식 출처 아님 — 미국 무료 공식 일괄 시세가 없음). 실패하면 PER·PBR 관련 칸은 N/A
+
+점수 규칙은 한국판(Fund.gs)과 같다: 일반 기업 5개 분류 × 2조건, 금융업(SIC 6000~6499) 4조건,
+확인된 0은 0점, 모르면 N/A, 분류마다 1개 이상 + 전체 8개(금융 3개) 이상 판정된 종목만 순위.
+미국 자사주 매입은 전액을 주주환원에 넣는다(한국의 '소각분만' 규칙은 한국 상법 때문 — 해석).
+이 프로그램은 주문하지 않는다.
+"""
+import csv, datetime as dt, gzip, io, json, math, os, re, sys, time
+import urllib.request, urllib.error
+
+SEC = 'https://data.sec.gov'
+UA_SEC = None
+LOG = []
+
+def log(*a):
+    s = ' '.join(str(x) for x in a)
+    print(s, flush=True)
+    LOG.append(s)
+
+# ------------------------------------------------------------
+# 1. 내려받기(SEC는 초당 10건 이하, 연락처 User-Agent 필수)
+# ------------------------------------------------------------
+_last = [0.0]
+def http_get(url, ua, accept_json=True, tries=3, min_gap=0.13):
+    for t in range(tries):
+        gap = time.time() - _last[0]
+        if gap < min_gap:
+            time.sleep(min_gap - gap)
+        _last[0] = time.time()
+        req = urllib.request.Request(url, headers={'User-Agent': ua, 'Accept-Encoding': 'gzip, deflate'})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                data = r.read()
+                if r.headers.get('Content-Encoding') == 'gzip':
+                    data = gzip.decompress(data)
+                return data
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            if e.code in (403, 429, 500, 502, 503) and t < tries - 1:
+                time.sleep(10 * (t + 1))
+                continue
+            raise
+        except Exception:
+            if t < tries - 1:
+                time.sleep(5 * (t + 1))
+                continue
+            raise
+    return None
+
+def sec_json(path):
+    d = http_get(SEC + path if path.startswith('/') else path, UA_SEC)
+    return json.loads(d) if d else None
+
+# ------------------------------------------------------------
+# 2. 순수 계산(시험 대상)
+# ------------------------------------------------------------
+def parse_date(s):
+    return dt.date.fromisoformat(s[:10])
+
+def days(a, b):
+    return (parse_date(b) - parse_date(a)).days
+
+FORMS = ('10-K', '10-K/A', '10-Q', '10-Q/A', '10-KT', '10-KT/A')
+
+def facts_of(cf, tax, concept, unit='USD'):
+    """한 개념의 값 목록(10-K/10-Q 계열만). 같은 기간은 가장 늦게 제출된 값(정정 반영)."""
+    try:
+        arr = cf['facts'][tax][concept]['units'][unit]
+    except KeyError:
+        return []
+    best = {}
+    for x in arr:
+        if x.get('form') not in FORMS:
+            continue
+        k = (x.get('start'), x['end'])
+        if k not in best or x.get('filed', '') > best[k].get('filed', ''):
+            best[k] = x
+    return list(best.values())
+
+def durations(cf, concepts):
+    """{(start, end): val} — 우선순위 개념 중 그 기간에 값이 있는 첫 개념"""
+    out = {}
+    for c in concepts:
+        for x in facts_of(cf, 'us-gaap', c):
+            if x.get('start') and (x['start'], x['end']) not in out:
+                out[(x['start'], x['end'])] = x['val']
+    return out
+
+def instants(cf, concepts):
+    out = {}
+    for c in concepts:
+        for x in facts_of(cf, 'us-gaap', c):
+            if not x.get('start') and x['end'] not in out:
+                out[x['end']] = x['val']
+    return out
+
+def fiscal_year_ends(cf):
+    """10-K의 1년 기간 끝날짜(최근 순). 매출·순이익 같은 흐름 개념에서 찾는다."""
+    ends = set()
+    for c in ('NetIncomeLoss', 'Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'ProfitLoss', 'OperatingIncomeLoss', 'NetCashProvidedByUsedInOperatingActivities'):
+        for x in facts_of(cf, 'us-gaap', c):
+            if x.get('start') and x.get('form', '').startswith('10-K') and 350 <= days(x['start'], x['end']) <= 380:
+                ends.add(x['end'])
+    # 같은 회계연도 끝이 며칠씩 다르게(52·53주) 들어오면 30일 안은 하나로
+    out = []
+    for e in sorted(ends, reverse=True):
+        if not out or days(e, out[-1]) < -30 or days(e, out[-1]) > 30:
+            out.append(e)
+    return out
+
+def near(d, target, tol):
+    return abs(days(d, target)) <= tol
+
+def annual_value(dur, fy_end):
+    for (s, e), v in dur.items():
+        if near(e, fy_end, 7) and 350 <= days(s, e) <= 380:
+            return v
+    return None
+
+def instant_at(inst, date, tol=7):
+    best = None
+    for e, v in inst.items():
+        if near(e, date, tol):
+            if best is None or abs(days(e, date)) < abs(days(best[0], date)):
+                best = (e, v)
+    return best[1] if best else None
+
+def latest_instant(inst):
+    if not inst:
+        return None, None
+    e = max(inst)
+    return e, inst[e]
+
+def ytd_pair(dur, fy_end):
+    """사업연도 끝(fy_end) 다음 날부터 시작하는 가장 긴 분기 누적(YTD) 값과 그 끝날짜"""
+    best = None
+    for (s, e), v in dur.items():
+        if e > fy_end and abs(days(fy_end, s) - 1) <= 7 and 80 <= days(s, e) <= 290:
+            if best is None or e > best[0]:
+                best = (e, v, days(s, e))
+    return best
+
+def ytd_matching(dur, start_after, length, end_near):
+    for (s, e), v in dur.items():
+        if abs(days(start_after, s) - 1) <= 7 and abs(days(s, e) - length) <= 10 and near(e, end_near, 15):
+            return v
+    return None
+
+def ttm_series(dur, fys):
+    """[TTM, 1년 전 TTM, 2년 전 TTM] — 10-Q 누적이 있으면 사업연도 + 올해 누적 − 작년 같은 기간 누적"""
+    if not fys:
+        return [None, None, None]
+    fy = [annual_value(dur, e) for e in fys[:4]] + [None] * 4
+    y = ytd_pair(dur, fys[0])
+    if not y:
+        return fy[:3]
+    end, v, length = y
+    out = []
+    for k in range(3):
+        if k + 1 >= len(fys):
+            out.append(None); continue
+        cur = v if k == 0 else ytd_matching(dur, fys[k], length, shift_year(end, -k))
+        prev = ytd_matching(dur, fys[k + 1], length, shift_year(end, -k - 1))
+        f = fy[k]
+        out.append(None if None in (cur, prev, f) else f + cur - prev)
+    return out
+
+def shift_year(d, n):
+    x = parse_date(d)
+    try:
+        return x.replace(year=x.year + n).isoformat()
+    except ValueError:
+        return (x.replace(day=28).replace(year=x.year + n)).isoformat()
+
+C = {
+    'rev': ['RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues', 'SalesRevenueNet', 'RevenueFromContractWithCustomerIncludingAssessedTax', 'RevenuesNetOfInterestExpense', 'InterestAndDividendIncomeOperating'],
+    'oi': ['OperatingIncomeLoss'],
+    'nip': ['NetIncomeLoss', 'NetIncomeLossAvailableToCommonStockholdersBasic'],
+    'ni': ['ProfitLoss', 'NetIncomeLoss'],
+    'cfo': ['NetCashProvidedByUsedInOperatingActivities', 'NetCashProvidedByUsedInOperatingActivitiesContinuingOperations'],
+    'da': ['DepreciationDepletionAndAmortization', 'DepreciationAndAmortization', 'DepreciationAmortizationAndAccretionNet'],
+    'div': ['PaymentsOfDividendsCommonStock', 'PaymentsOfDividends'],
+    'bb': ['PaymentsForRepurchaseOfCommonStock'],
+    'eqp': ['StockholdersEquity'],
+    'cash': ['CashAndCashEquivalentsAtCarryingValue', 'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents', 'Cash'],
+}
+DEBT_LT = ['LongTermDebt', 'LongTermDebtAndCapitalLeaseObligations']
+DEBT_PARTS = ['LongTermDebtNoncurrent', 'LongTermDebtCurrent']
+DEBT_ST = ['ShortTermBorrowings', 'CommercialPaper']
+
+def debt_at(cf, date):
+    """차입금 = 장기차입금(유동 포함) + 단기차입금 + CP. 리스부채는 넣지 않는다(한국판과 같음). 태그가 하나도 없으면 0"""
+    tagged = False
+    total = 0.0
+    lt = instant_at(instants(cf, DEBT_LT), date)
+    if lt is not None:
+        total += lt; tagged = True
+    else:
+        for c in DEBT_PARTS:
+            v = instant_at(instants(cf, [c]), date)
+            if v is not None:
+                total += v; tagged = True
+    for c in DEBT_ST:
+        v = instant_at(instants(cf, [c]), date)
+        if v is not None:
+            total += v; tagged = True
+    return total, tagged
+
+def shares_series(cf):
+    """dei:EntityCommonStockSharesOutstanding — 같은 날짜의 여러 종류주를 합친다. {date: shares}"""
+    try:
+        arr = cf['facts']['dei']['EntityCommonStockSharesOutstanding']['units']['shares']
+    except KeyError:
+        return {}
+    by = {}
+    for x in arr:
+        if x.get('form') not in FORMS:
+            continue
+        by.setdefault((x['end'], x.get('accn')), []).append(x['val'])
+    out = {}
+    for (e, a), vals in sorted(by.items()):
+        # 같은 날짜에 여러 제출이 있으면 나중 것(정렬상 뒤)으로 덮어씀. 종류주는 합산(같은 값 중복은 한 번)
+        out[e] = sum(sorted(set(vals)))
+    return out
+
+def shares_near(series, date, tol=200):
+    best = None
+    for e, v in series.items():
+        if abs(days(e, date)) <= tol and (best is None or abs(days(e, date)) < abs(days(best[0], date))):
+            best = (e, v)
+    return best[1] if best else None
+
+def low_pct(hist, cur):
+    v = [x for x in hist if x is not None and x > 0 and math.isfinite(x)]
+    if len(v) < 5 or cur is None or not cur > 0:
+        return None
+    return sum(1 for x in v if x < cur) / len(v)
+
+def company_metrics(cf, px):
+    """cf: companyfacts, px: {'price': 현재가, 'yearend': {연도: 원래 가격(분할 전 값)}} 또는 None"""
+    m = {}
+    fys = fiscal_year_ends(cf)
+    m['fys'] = fys[:6]
+    if not fys:
+        return m
+    D = {k: durations(cf, v) for k, v in C.items() if k not in ('eqp', 'cash')}
+    I = {'eqp': instants(cf, C['eqp']), 'cash': instants(cf, C['cash'])}
+    fyv = lambda k, i: annual_value(D[k], fys[i]) if i < len(fys) else None
+    m['nip3'] = [fyv('nip', i) for i in range(3)]
+    rv = ttm_series(D['rev'], fys)
+    m['rev_ttm'], m['rev_ttm1'], m['rev_ttm2'] = rv
+    m['ni_ttm'] = ttm_series(D['nip'], fys)[0]
+    m['oi_ttm'] = ttm_series(D['oi'], fys)[0]
+    da = ttm_series(D['da'], fys)[0]
+    m['da_ttm'] = da
+    e_end, eq = latest_instant(I['eqp'])
+    m['bs_date'] = e_end
+    m['eq_now'] = eq
+    m['cash_now'] = instant_at(I['cash'], e_end) if e_end else None
+    debt, tagged = debt_at(cf, e_end) if e_end else (None, False)
+    m['debt_now'] = debt if (tagged or eq is not None) else None
+    m['roe'] = m['ni_ttm'] / eq if (m['ni_ttm'] is not None and eq and eq > 0) else None
+    cf_sum = ni_sum = 0.0; n = 0
+    for i in range(min(5, len(fys))):
+        a, b = fyv('cfo', i), fyv('ni', i)
+        if a is None or b is None:
+            break
+        cf_sum += a; ni_sum += b; n += 1
+    m['cfo_years'], m['cfo_sum'], m['ni_sum'] = n, cf_sum, ni_sum
+    m['netdebt'] = None if m['debt_now'] is None or m['cash_now'] is None else m['debt_now'] - m['cash_now']
+    m['ebitda'] = None if m['oi_ttm'] is None or da is None else m['oi_ttm'] + da
+    m['rev3'] = [fyv('rev', 0), fyv('rev', 3)]
+    rets = []
+    for i in range(3):
+        d, b = fyv('div', i), fyv('bb', i)
+        has_cf = fyv('cfo', i) is not None
+        if d is None and has_cf: d = 0.0
+        if b is None and has_cf: b = 0.0
+        rets.append(None if d is None or b is None else abs(d) + abs(b))
+    m['ret'] = rets
+    # 밸류: 시가총액 = 가격 × 발행주식수(dei, 종류주 합산)
+    sh = shares_series(cf)
+    m['per_now'] = m['pbr_now'] = m['per_pct'] = m['pbr_pct'] = None
+    m['mcap'] = None
+    if px and px.get('price'):
+        last_sh = sh[max(sh)] if sh else None
+        if last_sh:
+            mc = px['price'] * last_sh
+            m['mcap'] = mc
+            m['per_now'] = mc / m['ni_ttm'] if m['ni_ttm'] and m['ni_ttm'] > 0 else None
+            m['pbr_now'] = mc / eq if eq and eq > 0 else None
+        per_h, pbr_h = [], []
+        for i, fe in enumerate(fys[:10]):
+            p = px.get('yearend', {}).get(fe[:7])        # 회계연도 마지막 달 종가(분할 전 원래 가격)
+            s = shares_near(sh, fe)
+            if not p or not s:
+                continue
+            mc = p * s
+            ni = annual_value(D['nip'], fe)
+            e = instant_at(I['eqp'], fe)
+            per_h.append(mc / ni if ni and ni > 0 else None)
+            pbr_h.append(mc / e if e and e > 0 else None)
+        m['per_pct'] = low_pct(per_h, m['per_now'])
+        m['pbr_pct'] = low_pct(pbr_h, m['pbr_now'])
+        m['per_hist_n'] = sum(1 for x in per_h if x)
+    return m
+
+def judge(m, sector_roe, fin, vp=0.3, smin=0.4, ndmax=3):
+    J = {}
+    n3 = m.get('nip3', [None] * 3)
+    J['P1'] = 'N/A' if None in n3 else (1 if all(x > 0 for x in n3) else 0)
+    J['P2'] = 'N/A' if m.get('roe') is None or sector_roe is None else (1 if m['roe'] >= sector_roe else 0)
+    J['Q1'] = (1 if m['cfo_sum'] >= m['ni_sum'] else 0) if m.get('cfo_years', 0) >= 3 else 'N/A'
+    nd, oi, eb = m.get('netdebt'), m.get('oi_ttm'), m.get('ebitda')
+    if nd is None or oi is None: J['Q2'] = 'N/A'
+    elif nd <= 0 and oi > 0: J['Q2'] = 1
+    elif eb is not None: J['Q2'] = 1 if eb > 0 and nd / eb <= ndmax else 0
+    elif oi > 0 and nd / oi <= ndmax: J['Q2'] = 1
+    else: J['Q2'] = 'N/A'
+    r0, r3 = m.get('rev3', [None, None])
+    J['G1'] = 'N/A' if r0 is None or r3 is None or not r3 > 0 else (1 if r0 > r3 else 0)
+    t, t1, t2 = m.get('rev_ttm'), m.get('rev_ttm1'), m.get('rev_ttm2')
+    J['G2'] = 'N/A' if t is None or not (t1 and t1 > 0) or not (t2 and t2 > 0) else (1 if t / t1 - 1 > t1 / t2 - 1 else 0)
+    J['V1'] = 'N/A' if m.get('per_pct') is None else (1 if m['per_pct'] <= vp else 0)
+    J['V2'] = 'N/A' if m.get('pbr_pct') is None else (1 if m['pbr_pct'] <= vp else 0)
+    ret, ni0 = m.get('ret', [None] * 3), n3[0]
+    J['S1'] = 'N/A' if ret[0] is None or not (ni0 and ni0 > 0) else (1 if ret[0] / ni0 >= smin else 0)
+    J['S2'] = 'N/A' if None in ret else (1 if ret[2] > 0 and ret[1] >= ret[2] and ret[0] >= ret[1] else 0)
+    if fin:
+        return {'F1': J['P1'], 'F2': J['P2'], 'F3': J['V2'], 'F4': J['S1']}
+    return J
+
+CATS = {
+    'general': [('수익성', ['P1', 'P2']), ('이익의 질·재무', ['Q1', 'Q2']), ('성장성', ['G1', 'G2']), ('저평가', ['V1', 'V2']), ('주주환원', ['S1', 'S2'])],
+    'financial': [('수익성', ['F1', 'F2']), ('저평가', ['F3']), ('주주환원', ['F4'])],
+}
+
+def total(J, typ):
+    subs, judged, all_cats = [], 0, True
+    for name, keys in CATS[typ]:
+        vals = [J[k] for k in keys if J[k] in (0, 1)]
+        judged += len(vals)
+        if not vals:
+            all_cats = False; subs.append(None); continue
+        subs.append(sum(vals) / len(vals))
+    need = 8 if typ == 'general' else 3
+    ok = all_cats and judged >= need
+    valid = [s for s in subs if s is not None]
+    tot = round(sum(valid) / len(valid) * 1000) / 10 if ok and valid else None
+    return subs, judged, ok, tot
+
+def is_financial(sic):
+    try:
+        s = int(sic)
+    except (TypeError, ValueError):
+        return False
+    return 6000 <= s <= 6499
+
+def exclude_reason(sec_row, nt, sic, forms):
+    """sec_row: (cik, name, ticker, exchange), nt: Nasdaq Trader 행(dict) 또는 None"""
+    name = sec_row[1] or ''
+    if nt is None:
+        return '거래소 목록에 없음(장외 등)'
+    if nt.get('etf') == 'Y':
+        return 'ETF'
+    if nt.get('test') == 'Y':
+        return '시험 종목'
+    if nt.get('fin_status') not in (None, '', 'N'):
+        return '거래소 재무 상태 경고(' + nt['fin_status'] + ')'
+    if re.search(r'preferred|warrant|right|unit|depositary|% notes|debenture', nt.get('name', ''), re.I):
+        return '우선주·워런트·유닛·예탁증서'
+    if str(sic) == '6798':
+        return '리츠'
+    if str(sic) == '6770':
+        return '스팩'
+    if forms and any(f in ('20-F', '40-F') for f in forms) and '10-K' not in forms:
+        return '외국 발행인(20-F·40-F)'
+    return ''
+
+def yahoo_yearend(chart):
+    """Yahoo 월봉 응답 → {'price', 'yearend': {'YYYY-MM': 분할 전 원래 종가}, 'months'}"""
+    try:
+        r = chart['chart']['result'][0]
+    except (KeyError, IndexError, TypeError):
+        return None
+    ts = r.get('timestamp') or []
+    q = (r.get('indicators', {}).get('quote') or [{}])[0]
+    closes = q.get('close') or []
+    splits = (r.get('events') or {}).get('splits') or {}
+    sp = sorted((int(v['date']), v['numerator'] / v['denominator']) for v in splits.values() if v.get('denominator'))
+    out = {}
+    for t, c in zip(ts, closes):
+        if c is None:
+            continue
+        d = dt.datetime.fromtimestamp(t, dt.timezone.utc).date()
+        factor = 1.0
+        for sd, ratio in sp:
+            if sd > t + 86400 * 31:          # 그 달 이후의 분할만 되돌림
+                factor *= ratio
+        out[d.strftime('%Y-%m')] = c * factor
+    price = r.get('meta', {}).get('regularMarketPrice')
+    return {'price': price, 'yearend': out, 'months': len(out)}
+
+# ------------------------------------------------------------
+# 3. 전체 흐름
+# ------------------------------------------------------------
+SCORE_HEAD = ['market', 'code', 'name', 'sector', 'type', 'status', 'total', 'rank_pct', 'sector_rank', 'sub_profit', 'sub_quality', 'sub_growth', 'sub_value', 'sub_return', 'judged',
+    'P1_흑자3년', 'P2_ROE섹터이상', 'Q1_현금흐름≥순이익', 'Q2_순차입금EBITDA', 'G1_매출3년성장', 'G2_매출가속', 'V1_PER하위30', 'V2_PBR하위30', 'S1_주주환원40', 'S2_환원유지증가',
+    'F1_흑자3년', 'F2_ROE업종이상', 'F3_PBR하위30', 'F4_주주환원40',
+    'roe', 'per_now', 'pbr_now', 'per_pct', 'pbr_pct', 'netdebt_ebitda', 'shr', 'rev_ttm', 'ni_ttm', 'fs_div', 'latest_report', 'mcap_asof', 'sector_n', 'badge', 'note']
+UNI_HEAD = ['market', 'code', 'name', 'cik', 'exchange', 'float_usd', 'mcap_usd', 'rank', 'excluded', 'exclude_reason', 'listed_1y', 'as_of']
+
+def load_nasdaq_trader():
+    out = {}
+    for url, kind in (('https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt', 'nasdaq'), ('https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt', 'other')):
+        d = http_get(url, 'Mozilla/5.0 StockWatch personal', min_gap=0.5)
+        rows = list(csv.reader(io.StringIO(d.decode('utf-8', 'replace')), delimiter='|'))
+        head = rows[0]
+        for r in rows[1:]:
+            if len(r) != len(head):
+                continue
+            x = dict(zip(head, r))
+            if kind == 'nasdaq':
+                sym = x['Symbol']; out[norm_t(sym)] = {'name': x['Security Name'], 'etf': x['ETF'], 'test': x['Test Issue'], 'fin_status': x['Financial Status'], 'exch': 'NASDAQ'}
+            else:
+                sym = x['ACT Symbol']; out[norm_t(sym)] = {'name': x['Security Name'], 'etf': x['ETF'], 'test': x['Test Issue'], 'fin_status': '', 'exch': {'N': 'NYSE', 'A': 'NYSEAMERICAN', 'P': 'NYSEARCA', 'Z': 'BATS', 'V': 'IEX'}.get(x['Exchange'], x['Exchange'])}
+    return out
+
+def norm_t(t):
+    return str(t).upper().replace('.', '-').replace('/', '-').strip()
+
+def latest_floats():
+    """최근 8개 분기의 EntityPublicFloat frames → {cik: (값, 날짜)}"""
+    today = dt.date.today()
+    out = {}
+    y, q = today.year, (today.month - 1) // 3 + 1
+    for _ in range(8):
+        q -= 1
+        if q == 0: q, y = 4, y - 1
+        j = sec_json('/api/xbrl/frames/dei/EntityPublicFloat/USD/CY%dQ%dI.json' % (y, q))
+        for x in (j or {}).get('data', []):
+            c = int(x['cik'])
+            if c not in out or x['end'] > out[c][1]:
+                out[c] = (x['val'], x['end'])
+    return out
+
+def main():
+    global UA_SEC
+    email = os.environ.get('SEC_EMAIL', '').strip()
+    if not email:
+        sys.exit('SEC_EMAIL 비밀값이 없습니다(저장소 Settings → Secrets → Actions).')
+    UA_SEC = 'StockWatch personal research ' + email
+    cfg = json.load(open('config.json', encoding='utf-8'))
+    N = int(cfg.get('universe_n', 1000))
+    must = [norm_t(t) for t in cfg.get('must_include', [])]
+    started = time.time()
+    today = dt.date.today().isoformat()
+
+    tick = sec_json('https://www.sec.gov/files/company_tickers_exchange.json')
+    rows = [tuple(r) for r in tick['data']]          # cik, name, ticker, exchange
+    nt = load_nasdaq_trader()
+    floats = latest_floats()
+    log('SEC 종목', len(rows), '· Nasdaq Trader', len(nt), '· 유동 시가 있는 회사', len(floats))
+
+    by_cik = {}
+    for cik, name, t, ex in rows:
+        if ex in (None, 'OTC'):
+            continue
+        t = norm_t(t)
+        by_cik.setdefault(cik, []).append((cik, name, t, ex))
+    cands = []
+    for cik, lst in by_cik.items():
+        pick = next((r for r in lst if r[2] in must), None) or next((r for r in lst if r[2] in nt and nt[r[2]]['etf'] != 'Y'), None) or lst[0]
+        fl = floats.get(int(cik))
+        cands.append((pick, fl[0] if fl else None, pick[2] in must))
+    cands.sort(key=lambda x: -(x[1] or 0))
+    chosen, uni_rows, n_normal = [], [], 0
+    for pick, fl, is_must in cands:
+        if fl is None and not is_must:
+            continue
+        if n_normal >= int(N * 1.08) and not is_must:     # 제외될 몫(ETF·외국 발행인 등)을 생각해 8% 더 받는다
+            continue
+        chosen.append((pick, fl, is_must))
+        if not is_must:
+            n_normal += 1
+    log('후보', len(chosen))
+
+    results = []
+    for i, (pick, fl, is_must) in enumerate(chosen):
+        cik, name, t, ex = pick
+        try:
+            sub = sec_json('/submissions/CIK%010d.json' % int(cik)) or {}
+            sic = sub.get('sic', '')
+            forms = set((sub.get('filings', {}).get('recent', {}) or {}).get('form', [])[:200])
+            why = exclude_reason(pick, nt.get(t), sic, forms)
+            if why and not is_must:
+                uni_rows.append(['US', t, name, cik, ex, fl or '', '', '제외', 'Y', why, '', today]); continue
+            cf = sec_json('/api/xbrl/companyfacts/CIK%010d.json' % int(cik))
+            if not cf:
+                uni_rows.append(['US', t, name, cik, ex, fl or '', '', '제외', 'Y', 'XBRL 재무 없음', '', today]); continue
+            px = None
+            try:
+                ych = http_get('https://query1.finance.yahoo.com/v8/finance/chart/%s?range=11y&interval=1mo&events=split' % t, 'Mozilla/5.0 (X11; Linux x86_64) StockWatch', min_gap=0.4)
+                px = yahoo_yearend(json.loads(ych)) if ych else None
+            except Exception as e:
+                px = None
+            m = company_metrics(cf, px)
+            results.append({'pick': pick, 'float': fl, 'sic': str(sic), 'm': m, 'px': px, 'fin': is_financial(sic)})
+        except Exception as e:
+            log('실패', t, repr(e)[:160])
+            uni_rows.append(['US', t, name, cik, ex, fl or '', '', '제외', 'Y', '수집 실패', '', today])
+        if (i + 1) % 100 == 0:
+            log('진행', i + 1, '/', len(chosen), '·', int(time.time() - started), '초')
+
+    results.sort(key=lambda r: -(r['float'] or 0))
+    keep, extra = [], []
+    for r in results:
+        if r['pick'][2] in must or len(keep) < N:
+            keep.append(r)
+        else:
+            extra.append(r)
+    results = keep
+    log('수집', len(keep), '· 범위 밖으로 뺀 회사', len(extra))
+
+    # 섹터 평균 ROE(일반: SIC 앞 2자리, 금융: 앞 2자리 = 은행 60·신용 61·증권 62·보험 63·64)
+    groups = {}
+    for r in results:
+        if r['m'].get('roe') is not None:
+            groups.setdefault(('F' if r['fin'] else 'G') + r['sic'][:2], []).append(r['m']['roe'])
+    min_n = int(cfg.get('sector_min_n', 5))
+    for r in results:
+        g = groups.get(('F' if r['fin'] else 'G') + r['sic'][:2], [])
+        r['sector_n'] = len(g)
+        r['J'] = judge(r['m'], sum(g) / len(g) if len(g) >= min_n else None, r['fin'])
+        r['T'] = total(r['J'], 'financial' if r['fin'] else 'general')
+        px = r['px']
+        r['listed_1y'] = (px['months'] >= 12) if px else None
+    for typ in (True, False):
+        el = sorted([r for r in results if r['fin'] == typ and r['T'][2] and r['listed_1y'] is not False], key=lambda r: -r['T'][3])
+        for k, r in enumerate(el):
+            r['rank_pct'] = round((k + 1) / len(el) * 1000) / 10
+        secs = {}
+        for r in el:
+            secs.setdefault(r['sic'][:2], []).append(r)
+        for s, lst in secs.items():
+            for k, r in enumerate(lst):
+                r['sector_rank'] = '%d/%d' % (k + 1, len(lst))
+
+    def f3(x):
+        return 'N/A' if x is None else round(x, 3)
+    out = []
+    for rank, r in enumerate(sorted(results, key=lambda r: -(r['float'] or 0))):
+        cik, name, t, ex = r['pick']; m = r['m']; J = r['J']; subs, judged, ok, tot = r['T']
+        cats = [c[0] for c in CATS['financial' if r['fin'] else 'general']]
+        sub = lambda nm: ('' if nm not in cats else ('N/A' if subs[cats.index(nm)] is None else round(subs[cats.index(nm)] * 100)))
+        status = '판정 불가(상장 1년 미만)' if r['listed_1y'] is False else ('순위' if ok else '판정 부족')
+        shr = (m['ret'][0] / m['nip3'][0]) if m.get('ret') and m['ret'][0] is not None and m.get('nip3') and m['nip3'][0] and m['nip3'][0] > 0 else None
+        nde = (m['netdebt'] / m['ebitda']) if m.get('netdebt') is not None and m.get('ebitda') and m['ebitda'] > 0 else None
+        notes = []
+        if not r['px']: notes.append('가격 못 받음(PER·PBR N/A)')
+        rep = (m.get('bs_date') or '') + ' 기준(최근 10-K/10-Q)'
+        out.append(['US', t, name, r['sic'][:2], '금융' if r['fin'] else '일반', status, tot if (ok and status == '순위') else '', r.get('rank_pct', ''), r.get('sector_rank', ''),
+                    sub('수익성'), sub('이익의 질·재무'), sub('성장성'), sub('저평가'), sub('주주환원'), '%d/%d' % (judged, 4 if r['fin'] else 10)]
+                   + [J.get(k, '') for k in ('P1', 'P2', 'Q1', 'Q2', 'G1', 'G2', 'V1', 'V2')] + [J.get(k, '') for k in ('S1', 'S2')] + [J.get(k, '') for k in ('F1', 'F2', 'F3', 'F4')]
+                   + [f3(m.get('roe')), f3(m.get('per_now')), f3(m.get('pbr_now')), f3(m.get('per_pct')), f3(m.get('pbr_pct')), f3(nde), f3(shr),
+                      'N/A' if m.get('rev_ttm') is None else round(m['rev_ttm']), 'N/A' if m.get('ni_ttm') is None else round(m['ni_ttm']),
+                      'US-GAAP', rep, today, r['sector_n'], '검증 전 · 참고용', '; '.join(notes)])
+        uni_rows.append(['US', t, name, cik, ex, r['float'] or '', round(m['mcap']) if m.get('mcap') else '', rank + 1, '', '', 'Y' if r['listed_1y'] else ('N' if r['listed_1y'] is False else '?'), today])
+    # 순위 행이 먼저 오게
+    out.sort(key=lambda x: (x[5] != '순위', -(x[6] if isinstance(x[6], (int, float)) else -1)))
+    os.makedirs('out', exist_ok=True)
+    with open('out/us_scores.csv', 'w', newline='', encoding='utf-8') as fh:
+        w = csv.writer(fh); w.writerow(SCORE_HEAD); w.writerows(out)
+    with open('out/us_universe.csv', 'w', newline='', encoding='utf-8') as fh:
+        w = csv.writer(fh); w.writerow(UNI_HEAD); w.writerows(uni_rows)
+    n_rank = sum(1 for x in out if x[5] == '순위')
+    status = {'as_of': today, 'scored': len(out), 'ranked': n_rank, 'excluded': sum(1 for u in uni_rows if u[8] == 'Y'),
+              'with_price': sum(1 for r in results if r['px']), 'seconds': int(time.time() - started), 'log_tail': LOG[-30:]}
+    json.dump(status, open('out/status.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    log('끝', json.dumps({k: v for k, v in status.items() if k != 'log_tail'}, ensure_ascii=False))
+
+if __name__ == '__main__':
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception as e:                       # 실패해도 원인을 저장소에 남겨 확인할 수 있게
+        import traceback
+        os.makedirs('out', exist_ok=True)
+        json.dump({'as_of': dt.date.today().isoformat(), 'error': repr(e)[:500], 'trace': traceback.format_exc()[-2000:], 'log_tail': LOG[-30:]},
+                  open('out/status.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+        raise

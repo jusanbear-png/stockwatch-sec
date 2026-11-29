@@ -14,7 +14,9 @@ test_continuous_matches_kr_formula (test_core.V073.test_continuous_matches_kr_fo
 test_g2_and_value_fallback (test_core.V073.test_g2_and_value_fallback) ... ok
 test_shares_merge_and_major (test_core.V073.test_shares_merge_and_major) ... ok
 test_total_and_financial (test_core.V073.test_total_and_financial) ... ok
-test_full_run_with_fake_network (test_main.Main.test_full_run_with_fake_network) ... /home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:674: ResourceWarning: unclosed file <_io.TextIOWrapper name='config.json' mode='r' encoding='utf-8'>
+test_fill_na (test_core.V074.test_fill_na) ... ok
+test_head_len (test_core.V074.test_head_len) ... ok
+test_full_run_with_fake_network (test_main.Main.test_full_run_with_fake_network) ... /home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:688: ResourceWarning: unclosed file <_io.TextIOWrapper name='config.json' mode='r' encoding='utf-8'>
   cfg = json.load(open('config.json', encoding='utf-8'))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 SEC 종목 7 · Nasdaq Trader 6 · 유동 시가 있는 회사 4
@@ -24,12 +26,12 @@ SEC 종목 7 · Nasdaq Trader 6 · 유동 시가 있는 회사 4
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 fatal: not a git repository (or any of the parent directories): .git
 수집 3 · 범위 밖으로 뺀 회사 0
-/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:829: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:866: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
   status = {'state': 'done', 'scoring_ver': SCORING_VER, 'finished_at': dt.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'), 'diag': diag, 'as_of': today, 'scored': len(out), 'ranked': n_rank, 'excluded': sum(1 for u in uni_rows if u[8] == 'Y'),
-/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:831: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/status.json' mode='w' encoding='utf-8'>
+/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:868: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/status.json' mode='w' encoding='utf-8'>
   json.dump(status, open('out/status.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-끝 {"state": "done", "scoring_ver": "v0.7.3", "finished_at": "2026-11-29T16:23:31Z", "diag": {"GOOG": {"fys": ["2025-12-31", "2024-12-31", "2023-12-31", "2022-12-31", "2021-12-31", "2020-12-31", "2019-12-31", "2018-12-31", "2017-12-31", "2016-12-31"], "per_h": [1.1, 1.1, 1.2], "pbr_h": [0.13, 0.14, 0.15], "shares_n": 11, "px_months": 30}}, "as_of": "2026-11-29", "scored": 3, "ranked": 2, "excluded": 2, "with_price": 3, "seconds": 0}
+끝 {"state": "done", "scoring_ver": "v0.7.4", "finished_at": "2026-11-29T22:26:48Z", "diag": {"GOOG": {"fys": ["2025-12-31", "2024-12-31", "2023-12-31", "2022-12-31", "2021-12-31", "2020-12-31", "2019-12-31", "2018-12-31", "2017-12-31", "2016-12-31"], "per_h": [1.1, 1.1, 1.2], "pbr_h": [0.13, 0.14, 0.15], "shares_n": 11, "px_months": 30}}, "as_of": "2026-11-29", "scored": 3, "ranked": 2, "excluded": 2, "with_price": 3, "seconds": 0}
 /home/runner/work/stockwatch-sec/stockwatch-sec/tests/test_main.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/us_scores.csv' mode='r' encoding='utf-8'>
   rows = list(csv.DictReader(open('out/us_scores.csv', encoding='utf-8')))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
@@ -42,6 +44,6 @@ ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
 
 ----------------------------------------------------------------------
-Ran 17 tests in 0.026s
+Ran 19 tests in 0.062s
 
 OK

@@ -315,6 +315,15 @@ def shares_series(cf):
         out[e] = sum(sorted(set(vals)))
     return out
 
+def wavg_shares(cf):
+    """us-gaap 가중평균 기본 주식 수 {끝날짜: 값}. 종류주가 여럿이라 dei 값이 빠진 회사(차원 붙은 값은 companyfacts에 없음)의 대용"""
+    out = {}
+    for x in facts_of(cf, 'us-gaap', 'WeightedAverageNumberOfSharesOutstandingBasic', unit='shares'):
+        if x.get('start'):
+            if x['end'] not in out or days(x['start'], x['end']) > out[x['end']][0]:
+                out[x['end']] = (days(x['start'], x['end']), x['val'])
+    return {e: v[1] for e, v in out.items()}
+
 def shares_near(series, date, tol=200):
     best = None
     for e, v in series.items():
@@ -372,6 +381,9 @@ def company_metrics(cf, px):
     m['ret'] = rets
     # 밸류: 시가총액 = 가격 × 발행주식수(dei, 종류주 합산)
     sh = shares_series(cf)
+    m['shares_src'] = 'dei'
+    if not sh:
+        sh = wavg_shares(cf); m['shares_src'] = 'wavg'
     m['per_now'] = m['pbr_now'] = m['per_pct'] = m['pbr_pct'] = None
     m['mcap'] = None
     if px and px.get('price'):
@@ -594,6 +606,10 @@ def main():
                 uni_rows.append(['US', t, name, cik, ex, fl or '', '', '제외', 'Y', 'XBRL 재무 없음', '', today]); continue
             px = yfpx.get(t) or yahoo_chart(t)
             m = company_metrics(cf, px)
+            if m.get('mcap') and fl and not (0.4 <= m['mcap'] / fl <= 25):     # 종류주 가격·주식 수가 안 맞으면(예: BRK) 밸류 칸 N/A
+                for k in ('per_now', 'pbr_now', 'per_pct', 'pbr_pct', 'mcap'):
+                    m[k] = None
+                m['val_note'] = '주식 수·가격 불일치(종류주) — 밸류 N/A'
             results.append({'pick': pick, 'float': fl, 'sic': str(sic), 'm': m, 'px': px, 'fin': is_financial(sic)})
         except Exception as e:
             log('실패', t, repr(e)[:160])
@@ -649,6 +665,8 @@ def main():
         nde = (m['netdebt'] / m['ebitda']) if m.get('netdebt') is not None and m.get('ebitda') and m['ebitda'] > 0 else None
         notes = []
         if not r['px']: notes.append('가격 못 받음(PER·PBR N/A)')
+        if m.get('val_note'): notes.append(m['val_note'])
+        if m.get('shares_src') == 'wavg' and m.get('mcap'): notes.append('주식 수는 가중평균 기본주식수(대용)')
         rep = (m.get('bs_date') or '') + ' 기준(최근 10-K/10-Q)'
         out.append(['US', t, name, r['sic'][:2], '금융' if r['fin'] else '일반', status, tot if (ok and status == '순위') else '', r.get('rank_pct', ''), r.get('sector_rank', ''),
                     sub('수익성'), sub('이익의 질·재무'), sub('성장성'), sub('저평가'), sub('주주환원'), '%d/%d' % (judged, 4 if r['fin'] else 10)]

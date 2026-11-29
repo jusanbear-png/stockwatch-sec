@@ -75,6 +75,15 @@ class Core(unittest.TestCase):
         subs, judged, ok, tot = S.total(J, 'general')
         self.assertTrue(ok); self.assertEqual(tot, 100); self.assertEqual(judged, 10)
 
+    def test_shares_fallback(self):
+        cf = make_cf(); del cf['facts']['dei']['EntityCommonStockSharesOutstanding']
+        cf['facts']['us-gaap']['WeightedAverageNumberOfSharesOutstandingBasic'] = {'units': {'shares': [
+            {'start': '%d-01-01' % y, 'end': '%d-12-31' % y, 'val': 10.0, 'form': '10-K', 'filed': '2026-02-01'} for y in range(2016, 2026)] + [
+            {'start': '2026-07-01', 'end': '2026-09-30', 'val': 10.0, 'form': '10-Q', 'filed': '2026-11-01'}]}}
+        ye = {'%d-12' % y: 20 * 100 * (1 + 0.1 * (y - 2016)) / 10 for y in range(2016, 2026)}
+        m = S.company_metrics(cf, {'price': 15 * 226 / 10, 'yearend': ye, 'months': 130})
+        self.assertEqual(m['shares_src'], 'wavg'); self.assertAlmostEqual(m['per_now'], 15); self.assertEqual(m['per_pct'], 0.0)
+
     def test_no_price(self):
         m = S.company_metrics(make_cf(), None)
         J = S.judge(m, None, False)

@@ -86,32 +86,40 @@ def yahoo_chart(t):
     return px
 
 def yf_frame_to_px(df):
-    """yfinance 월봉 표(Close, Stock Splits) → {'price', 'yearend': {'YYYY-MM': 분할 전 원래 종가}, 'months'}"""
+    """yfinance 월봉 표(Close, Stock Splits) → {'price', 'yearend': {'YYYY-MM': 분할 반영 종가}, 'splits': [(날짜, 비율)], 'months'}
+    가격은 분할을 반영한 값 그대로 두고, 주식 수 쪽을 분할 후 기준으로 맞춘다(normalize_shares)."""
     if df is None or 'Close' not in df:
         return None
     close = df['Close']
-    splits = df['Stock Splits'] if 'Stock Splits' in df else None
-    idx = list(close.index)
     sp = []
-    if splits is not None:
-        for d, v in splits.items():
-            if v and v == v and v > 0:
-                sp.append((d, float(v)))
-    out = {}
-    last = None
-    for d in idx:
+    if 'Stock Splits' in df:
+        for d, v in df['Stock Splits'].items():
+            if v and v == v and v > 0 and v != 1:
+                sp.append((d.strftime('%Y-%m-%d'), float(v)))
+    out, last = {}, None
+    for d in close.index:
         c = close[d]
         if c is None or c != c:
             continue
-        factor = 1.0
-        for sd, ratio in sp:
-            if sd > d:
-                factor *= ratio
-        out[d.strftime('%Y-%m')] = float(c) * factor
+        out[d.strftime('%Y-%m')] = float(c)
         last = float(c)
     if not out:
         return None
-    return {'price': last, 'yearend': out, 'months': len(out)}
+    return {'price': last, 'yearend': out, 'splits': sp, 'months': len(out)}
+
+def normalize_shares(series, splits):
+    """분할 전 날짜의 주식 수가 분할 전 기준이면(분할 비율만큼 차이) 분할 후 기준으로 곱해 맞춘다."""
+    out = dict(series)
+    for sd, k in sorted(splits, reverse=True):
+        after = sorted(d for d in out if d >= sd)
+        if not after or k <= 0:
+            continue
+        ref = out[after[0]]
+        for d in [d for d in out if d < sd]:
+            v = out[d]
+            if v > 0 and ref > 0 and abs(math.log(v * k / ref)) < abs(math.log(v / ref)):
+                out[d] = v * k
+    return out
 
 def prices_yf(tickers):
     """yfinance로 월봉을 100개씩 묶어 받는다. 실패하면 빈 사전"""
@@ -384,6 +392,8 @@ def company_metrics(cf, px):
     m['shares_src'] = 'dei'
     if not sh:
         sh = wavg_shares(cf); m['shares_src'] = 'wavg'
+    if px and px.get('splits'):
+        sh = normalize_shares(sh, px['splits'])
     m['per_now'] = m['pbr_now'] = m['per_pct'] = m['pbr_pct'] = None
     m['mcap'] = None
     if px and px.get('price'):
@@ -395,7 +405,7 @@ def company_metrics(cf, px):
             m['pbr_now'] = mc / eq if eq and eq > 0 else None
         per_h, pbr_h = [], []
         for i, fe in enumerate(fys[:10]):
-            p = px.get('yearend', {}).get(fe[:7])        # 회계연도 마지막 달 종가(분할 전 원래 가격)
+            p = px.get('yearend', {}).get(fe[:7])        # 회계연도 마지막 달 종가(분할 반영), 주식 수도 분할 후 기준
             s = shares_near(sh, fe)
             if not p or not s:
                 continue
@@ -407,6 +417,7 @@ def company_metrics(cf, px):
         m['per_pct'] = low_pct(per_h, m['per_now'])
         m['pbr_pct'] = low_pct(pbr_h, m['pbr_now'])
         m['per_hist_n'] = sum(1 for x in per_h if x)
+        m['diag'] = {'fys': fys[:10], 'per_h': [round(x, 1) if x else None for x in per_h], 'pbr_h': [round(x, 2) if x else None for x in pbr_h], 'shares_n': len(sh), 'px_months': px.get('months')}
     return m
 
 def judge(m, sector_roe, fin, vp=0.3, smin=0.4, ndmax=3):
@@ -482,7 +493,7 @@ def exclude_reason(sec_row, nt, sic, forms):
     return ''
 
 def yahoo_yearend(chart):
-    """Yahoo 월봉 응답 → {'price', 'yearend': {'YYYY-MM': 분할 전 원래 종가}, 'months'}"""
+    """Yahoo 월봉 응답 → yf_frame_to_px와 같은 모양(가격은 분할 반영 값, 분할 목록 따로)"""
     try:
         r = chart['chart']['result'][0]
     except (KeyError, IndexError, TypeError):
@@ -491,19 +502,14 @@ def yahoo_yearend(chart):
     q = (r.get('indicators', {}).get('quote') or [{}])[0]
     closes = q.get('close') or []
     splits = (r.get('events') or {}).get('splits') or {}
-    sp = sorted((int(v['date']), v['numerator'] / v['denominator']) for v in splits.values() if v.get('denominator'))
+    sp = sorted((dt.datetime.fromtimestamp(int(v['date']), dt.timezone.utc).date().isoformat(), v['numerator'] / v['denominator']) for v in splits.values() if v.get('denominator'))
     out = {}
     for t, c in zip(ts, closes):
         if c is None:
             continue
-        d = dt.datetime.fromtimestamp(t, dt.timezone.utc).date()
-        factor = 1.0
-        for sd, ratio in sp:
-            if sd > t + 86400 * 31:          # 그 달 이후의 분할만 되돌림
-                factor *= ratio
-        out[d.strftime('%Y-%m')] = c * factor
+        out[dt.datetime.fromtimestamp(t, dt.timezone.utc).date().strftime('%Y-%m')] = c
     price = r.get('meta', {}).get('regularMarketPrice')
-    return {'price': price, 'yearend': out, 'months': len(out)}
+    return {'price': price, 'yearend': out, 'splits': sp, 'months': len(out)}
 
 # ------------------------------------------------------------
 # 3. 전체 흐름
@@ -683,7 +689,8 @@ def main():
     with open('out/us_universe.csv', 'w', newline='', encoding='utf-8') as fh:
         w = csv.writer(fh); w.writerow(UNI_HEAD); w.writerows(uni_rows)
     n_rank = sum(1 for x in out if x[5] == '순위')
-    status = {'state': 'done', 'as_of': today, 'scored': len(out), 'ranked': n_rank, 'excluded': sum(1 for u in uni_rows if u[8] == 'Y'),
+    diag = {r['pick'][2]: r['m'].get('diag') for r in results if r['pick'][2] in must}
+    status = {'state': 'done', 'diag': diag, 'as_of': today, 'scored': len(out), 'ranked': n_rank, 'excluded': sum(1 for u in uni_rows if u[8] == 'Y'),
               'with_price': sum(1 for r in results if r['px']), 'seconds': int(time.time() - started), 'log_tail': LOG[-30:]}
     json.dump(status, open('out/status.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     log('끝', json.dumps({k: v for k, v in status.items() if k != 'log_tail'}, ensure_ascii=False))

@@ -84,6 +84,13 @@ class Core(unittest.TestCase):
         m = S.company_metrics(cf, {'price': 15 * 226 / 10, 'yearend': ye, 'months': 130})
         self.assertEqual(m['shares_src'], 'wavg'); self.assertAlmostEqual(m['per_now'], 15); self.assertEqual(m['per_pct'], 0.0)
 
+    def test_normalize_shares_after_split(self):
+        sh = {'2021-12-31': 100.0, '2022-12-31': 2000.0, '2023-12-31': 2010.0, '2020-12-31': 1980.0}
+        out = S.normalize_shares(sh, [('2022-07-18', 20.0)])
+        self.assertEqual(out['2021-12-31'], 2000.0)      # 분할 전 기준 값만 20배
+        self.assertEqual(out['2020-12-31'], 1980.0)      # 이미 분할 후 기준(재작성)인 값은 그대로
+        self.assertEqual(out['2023-12-31'], 2010.0)
+
     def test_no_price(self):
         m = S.company_metrics(make_cf(), None)
         J = S.judge(m, None, False)
@@ -118,8 +125,8 @@ class Core(unittest.TestCase):
         ch = {'chart': {'result': [{'meta': {'regularMarketPrice': 120}, 'timestamp': ts, 'indicators': {'quote': [{'close': [50.0, 110.0]}]},
                'events': {'splits': {str(split_t): {'date': split_t, 'numerator': 10, 'denominator': 1}}}}]}}
         y = S.yahoo_yearend(ch)
-        self.assertEqual(y['yearend']['2023-12'], 500.0)    # 분할 전 원래 가격으로 되돌림
-        self.assertEqual(y['yearend']['2025-12'], 110.0)
+        self.assertEqual(y['yearend']['2023-12'], 50.0)     # 가격은 분할 반영 값 그대로
+        self.assertEqual(y['splits'], [('2024-06-10', 10.0)])
         self.assertEqual(y['price'], 120)
 
 if __name__ == '__main__':

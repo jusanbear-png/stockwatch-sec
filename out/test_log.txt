@@ -3,12 +3,13 @@ test_financial (test_core.Core.test_financial) ... ok
 test_fys (test_core.Core.test_fys) ... ok
 test_metrics_and_judge (test_core.Core.test_metrics_and_judge) ... ok
 test_no_price (test_core.Core.test_no_price) ... ok
+test_normalize_shares_after_split (test_core.Core.test_normalize_shares_after_split) ... ok
 test_shares_fallback (test_core.Core.test_shares_fallback) ... ok
 test_shares_sum_classes (test_core.Core.test_shares_sum_classes) ... ok
 test_ttm (test_core.Core.test_ttm) ... ok
 test_yahoo_split_unadjust (test_core.Core.test_yahoo_split_unadjust) ... ok
 test_zero_return (test_core.Core.test_zero_return) ... ok
-test_full_run_with_fake_network (test_main.Main.test_full_run_with_fake_network) ... /home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:557: ResourceWarning: unclosed file <_io.TextIOWrapper name='config.json' mode='r' encoding='utf-8'>
+test_full_run_with_fake_network (test_main.Main.test_full_run_with_fake_network) ... /home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:563: ResourceWarning: unclosed file <_io.TextIOWrapper name='config.json' mode='r' encoding='utf-8'>
   cfg = json.load(open('config.json', encoding='utf-8'))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 SEC 종목 7 · Nasdaq Trader 6 · 유동 시가 있는 회사 4
@@ -18,10 +19,10 @@ SEC 종목 7 · Nasdaq Trader 6 · 유동 시가 있는 회사 4
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 fatal: not a git repository (or any of the parent directories): .git
 수집 3 · 범위 밖으로 뺀 회사 0
-/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:688: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/status.json' mode='w' encoding='utf-8'>
+/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:695: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/status.json' mode='w' encoding='utf-8'>
   json.dump(status, open('out/status.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-끝 {"state": "done", "as_of": "2026-11-29", "scored": 3, "ranked": 0, "excluded": 2, "with_price": 3, "seconds": 0}
+끝 {"state": "done", "diag": {"GOOG": {"fys": ["2025-12-31", "2024-12-31", "2023-12-31", "2022-12-31", "2021-12-31", "2020-12-31", "2019-12-31", "2018-12-31", "2017-12-31", "2016-12-31"], "per_h": [1.1, 1.1, 1.2], "pbr_h": [0.13, 0.14, 0.15], "shares_n": 11, "px_months": 30}}, "as_of": "2026-11-29", "scored": 3, "ranked": 0, "excluded": 2, "with_price": 3, "seconds": 0}
 /home/runner/work/stockwatch-sec/stockwatch-sec/tests/test_main.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/us_scores.csv' mode='r' encoding='utf-8'>
   rows = list(csv.DictReader(open('out/us_scores.csv', encoding='utf-8')))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
@@ -34,6 +35,6 @@ ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
 
 ----------------------------------------------------------------------
-Ran 11 tests in 0.028s
+Ran 12 tests in 0.031s
 
 OK

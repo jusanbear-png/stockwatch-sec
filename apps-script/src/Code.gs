@@ -1,4 +1,3 @@
-```text
 /**
  * 종목 감시 프로그램 (v0.8.2) — 설계서 v1.3
  *
@@ -1362,4 +1361,3 @@ function weeklyHeartbeat() {
     return sum.healthy ? '정상' : '확인 필요';
   });
 }
-```

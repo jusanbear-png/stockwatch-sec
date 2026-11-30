@@ -24,7 +24,7 @@ SEC = 'https://data.sec.gov'
 UA_SEC = None
 LOG = []
 
-SCORING_VER = 'v0.7.4'   # 한국 Fund v0.7.4와 같은 연속 점수식(모르는 조건은 동종 중앙값)
+SCORING_VER = 'v0.7.6'   # 한국 Fund v0.7.6과 같은 연속 점수식(섹터 ROE·N/A 동종 중앙값)
 
 def log(*a):
     s = ' '.join(str(x) for x in a)
@@ -770,8 +770,8 @@ def main():
     results = keep
     log('수집', len(keep), '· 범위 밖으로 뺀 회사', len(extra))
 
-    # 섹터 평균 ROE(일반: SIC 앞 2자리, 금융: 앞 2자리 = 은행 60·신용 61·증권 62·보험 63·64)
-    # v0.7.3: 섹터 표본이 모자라면 산업 대분류 → (일반 기업) 전체 평균으로 대체, PER·PBR은 중앙값(한국 Fund v0.7.1과 같은 방식)
+    # 섹터 중앙값 ROE(v0.7.6: 평균 → 중앙값 통일, 일반: SIC 앞 2자리, 금융: 앞 2자리 = 은행 60·신용 61·증권 62·보험 63·64)
+    # 섹터 표본이 모자라면 산업 대분류 → (일반 기업) 전체 중앙값으로 대체, PER·PBR도 중앙값(한국 Fund v0.7.6과 같은 방식)
     sc = dict({'value_pct': 0.3, 'val_zero': 0.8, 'shr_min': 0.4, 'nd_max': 3, 'q2_full': 1, 'q2_max': 5, 'g1_cagr_max': 0.10, 'min_judged': 7, 'max_empty_cats': 1}, **(cfg.get('score') or {}))
     groups, majors, all_gen, sper, spbr, mper, mpbr = {}, {}, [], {}, {}, {}, {}
     for r in results:
@@ -786,10 +786,9 @@ def main():
         if m.get('pbr_now') and m['pbr_now'] > 0:
             spbr.setdefault(gk, []).append(m['pbr_now']); mpbr.setdefault(r['major'], []).append(m['pbr_now'])
     min_n = int(cfg.get('sector_min_n', 5))
-    mean = lambda a: sum(a) / len(a)
     for r in results:
         g, mg = groups.get(r['gkey'], []), majors.get(r['major'], [])
-        sroe = mean(g) if len(g) >= min_n else (mean(mg) if len(mg) >= min_n else (mean(all_gen) if not r['fin'] and len(all_gen) >= min_n else None))
+        sroe = median(g) if len(g) >= min_n else (median(mg) if len(mg) >= min_n else (median(all_gen) if not r['fin'] and len(all_gen) >= min_n else None))
         pick_med = lambda sec, maj: median(sec.get(r['gkey'], [])) if len(sec.get(r['gkey'], [])) >= min_n else (median(maj.get(r['major'], [])) if len(maj.get(r['major'], [])) >= min_n else None)
         sp, sb = pick_med(sper, mper), pick_med(spbr, mpbr)
         r['sector_n'] = len(g)
@@ -850,7 +849,7 @@ def main():
                    + [J.get(k, '') for k in ('P1', 'P2', 'Q1', 'Q2', 'G1', 'G2', 'V1', 'V2')] + [J.get(k, '') for k in ('S1', 'S2')] + [J.get(k, '') for k in ('F1', 'F2', 'F3', 'F4')]
                    + [f3(m.get('roe')), f3(m.get('per_now')), f3(m.get('pbr_now')), f3(m.get('per_pct')), f3(m.get('pbr_pct')), f3(nde), f3(shr),
                       'N/A' if m.get('rev_ttm') is None else round(m['rev_ttm']), 'N/A' if m.get('ni_ttm') is None else round(m['ni_ttm']),
-                      'US-GAAP', rep, today, r['sector_n'], SCORING_VER + ' 점수(10점)·모르는 조건은 동종 중앙값', '; '.join(notes)]
+                      'US-GAAP', rep, today, r['sector_n'], SCORING_VER + ' 점수(10점)·ROE·N/A 동종 중앙값', '; '.join(notes)]
                    + ['' if r['Tk'][3] is None else r['Tk'][3], '' if r['Tk'][3] is None else round(r['Tk'][3] + ((4 if r['fin'] else 10) - judged), 1), ','.join(r['filled'])]
                    + [('' if k not in r['S'] else ('N/A' if not isinstance(r['S'][k], (int, float)) else round(r['S'][k], 3))) for k in ('P1', 'P2', 'Q1', 'Q2', 'G1', 'G2', 'V1', 'V2', 'S1', 'S2', 'F1', 'F2', 'F3', 'F4')])
         uni_rows.append(['US', t, name, cik, ex, r['float'] or '', round(m['mcap']) if m.get('mcap') else '', rank + 1, '', '', 'Y' if r['listed_1y'] else ('N' if r['listed_1y'] is False else '?'), today])

@@ -1,12 +1,16 @@
+```text
 /**
- * 종목 감시 프로그램 — 웹 앱 백엔드 (v0.8.0)
+ * 종목 감시 프로그램 — 웹 앱 백엔드 (v0.8.2 최종 통합)
  *
- * Apps Script 웹 앱(doGet)으로 Dashboard.html(확정 시안 v7 기반 7탭 읽기 전용)을 제공하고,
- * 종목감시_v1 시트의 실제 데이터를 읽어 내려 준다.
+ * v0.8.0: Apps Script 웹 앱(doGet) 7탭 실데이터 조회·새로고침·1종목 실시간 PER/PBR
+ * v0.8.1: 입력 저장 — 현금(CASH_KRW·CASH_USD)·안전장치·보유(수량·평단가·매수이유, 손절가 보호)·★관심·관심이유
+ * v0.8.2: 종목 상세 지연 로딩(DART 공시 list.json, Google 뉴스 RSS 주요 경제지, SEC 링크, 커뮤니티 링크),
+ *         내재가치 밴드(low_value·high_value), 정성 분석(qual 탭 읽기·저장)
  *
  * 원칙(HANDOFF.md 1절):
  *   - 주문·매수/매도 추천·목표 비중·승률 제시 없음
- *   - API 키(Script Properties)는 절대 브라우저로 내려 보내지 않음
+ *   - API 키(Script Properties)는 서버 내부 호출에만 쓰고 절대 브라우저로 내려 보내지 않음
+ *   - 손절가(stop_price)는 웹 앱에서 수정 불가(보기만)
  *   - 모르는 값은 0이 아니라 N/A(null)로 유지, na_filled·total_known 함께 전달
  */
 
@@ -18,8 +22,7 @@ function doGet() {
 
 /** 미국 SIC 앞 2자리 → 8개 산업 대분류(한국 FLib.majorSectorKR과 동일한 대분류명) */
 function majorSectorUS_(sic) {
-  var s = String(sic || '');
-  var p2 = s.slice(0, 2);
+  var p2 = String(sic || '').slice(0, 2);
   if (/^(35|36|38|48|73)$/.test(p2)) return '반도체·IT';
   if (/^(28|80)$/.test(p2)) return '바이오·헬스케어';
   if (/^(37)$/.test(p2)) return '자동차·기계';
@@ -38,6 +41,22 @@ function safeTable_(name) {
   } catch (e) {
     return [];
   }
+}
+
+function ensureSheetLocal_(name) {
+  var ss = ss_();
+  var sh = ss.getSheetByName(name);
+  if (!sh && APP.SHEETS[name]) {
+    var head = APP.SHEETS[name];
+    sh = ss.insertSheet(name);
+    sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    (APP.TEXT_COLUMNS[name] || []).forEach(function (col) {
+      var j = head.indexOf(col);
+      if (j >= 0 && sh.getMaxRows() > 1) sh.getRange(2, j + 1, sh.getMaxRows() - 1, 1).setNumberFormat('@');
+    });
+  }
+  return sh;
 }
 
 function numOrNull_(v) {
@@ -109,7 +128,6 @@ function getDashboardData() {
   var settings = {};
   safeKeys.forEach(function (k) { settings[k] = getSetting_(k, ''); });
 
-  // dash_quotes: 보유/관심 실시간 주가 + MKT:* 시장 지표·환율
   var dqRows = safeTable_('dash_quotes');
   var quotesByKey = {};
   var markets = [];
@@ -133,20 +151,16 @@ function getDashboardData() {
     if (k.indexOf('MKT:') === 0) markets.push(item);
   });
 
-  // rule_state / valuation 매핑
   var rsByKey = {};
-  safeTable_('rule_state').forEach(function (r) {
-    if (r.key) rsByKey[String(r.key)] = r;
-  });
+  safeTable_('rule_state').forEach(function (r) { if (r.key) rsByKey[String(r.key)] = r; });
+
   var valByKey = {};
   safeTable_('valuation').forEach(function (r) {
     var m = String(r.market || '').toUpperCase();
     var c = Lib.normCode(m, r.code);
     if (!m || !c) return;
     valByKey[m + ':' + c] = {
-      market: m,
-      code: c,
-      name: String(r.name || ''),
+      market: m, code: c, name: String(r.name || ''),
       base_value: numOrNull_(r.base_value),
       low_value: numOrNull_(r.low_value),
       high_value: numOrNull_(r.high_value),
@@ -157,7 +171,24 @@ function getDashboardData() {
     };
   });
 
-  // holdings (open만)
+  var qualByKey = {};
+  safeTable_('qual').forEach(function (r) {
+    var m = String(r.market || '').toUpperCase();
+    var c = Lib.normCode(m, r.code);
+    if (!m || !c) return;
+    qualByKey[m + ':' + c] = {
+      updated_at: String(r.updated_at || ''),
+      rev_mix: String(r.rev_mix || ''),
+      moat_level: String(r.moat_level || ''),
+      moat_tags: String(r.moat_tags || ''),
+      swot_s: String(r.swot_s || ''),
+      swot_w: String(r.swot_w || ''),
+      swot_o: String(r.swot_o || ''),
+      swot_t: String(r.swot_t || ''),
+      pre_mortem: String(r.pre_mortem || '')
+    };
+  });
+
   var holdings = safeTable_('holdings')
     .filter(function (r) { return String(r.status || 'open').toLowerCase() === 'open' && r.code; })
     .map(function (r) {
@@ -172,25 +203,15 @@ function getDashboardData() {
       var buyPrice = numOrNull_(r.buy_price);
       var qty = numOrNull_(r.qty) || 0;
       var gapPct = (curPrice !== null && curPrice > 0 && stopPrice !== null)
-        ? ((curPrice - stopPrice) / curPrice) * 100
-        : null;
-      // note에 "ATR22(13,307)" 형태가 있으면 변동폭 대비 여유 계산(없으면 null)
+        ? ((curPrice - stopPrice) / curPrice) * 100 : null;
       var atrMatch = String(r.note || '').match(/ATR\d*\(([\d,.]+)/i);
       var atrVal = atrMatch ? numOrNull_(atrMatch[1].replace(/,/g, '')) : null;
       var atrMult = (curPrice !== null && stopPrice !== null && atrVal && atrVal > 0)
-        ? Math.round(((curPrice - stopPrice) / atrVal) * 10) / 10
-        : null;
+        ? Math.round(((curPrice - stopPrice) / atrVal) * 10) / 10 : null;
       return {
-        key: k,
-        market: m,
-        exchange: String(r.exchange || ''),
-        code: c,
-        name: String(r.name || ''),
+        key: k, market: m, exchange: String(r.exchange || ''), code: c, name: String(r.name || ''),
         method: String(r.stop_method || '가치형'),
-        qty: qty,
-        buy_price: buyPrice,
-        price: curPrice,
-        tradetime: q.tradetime || '',
+        qty: qty, buy_price: buyPrice, price: curPrice, tradetime: q.tradetime || '',
         stop_price: stopPrice,
         gap_pct: gapPct !== null ? Math.round(gapPct * 10) / 10 : null,
         atr_mult: atrMult,
@@ -201,7 +222,6 @@ function getDashboardData() {
       };
     });
 
-  // watchlist (active만)
   var watchlist = safeTable_('watchlist')
     .filter(function (r) { return String(r.status || 'active').toLowerCase() === 'active' && r.code; })
     .map(function (r) {
@@ -211,26 +231,17 @@ function getDashboardData() {
       var rs = rsByKey[k] || {};
       var q = quotesByKey[k] || {};
       return {
-        key: k,
-        market: m,
-        exchange: String(r.exchange || ''),
-        code: c,
-        name: String(r.name || ''),
-        added_date: String(r.added_date || ''),
-        reason: String(r.reason || ''),
+        key: k, market: m, exchange: String(r.exchange || ''), code: c, name: String(r.name || ''),
+        added_date: String(r.added_date || ''), reason: String(r.reason || ''),
         price: q.price !== undefined ? q.price : null,
-        entry_now: String(rs.entry_now || ''),
-        state: String(rs.state || ''),
-        detail: String(rs.detail || ''),
-        last_eval: String(rs.last_eval || '')
+        entry_now: String(rs.entry_now || ''), state: String(rs.state || ''),
+        detail: String(rs.detail || ''), last_eval: String(rs.last_eval || '')
       };
     });
 
-  // scores (KR) & scores_us (US)
   var scoresKR = safeTable_('scores').filter(function (r) { return r.code; }).map(function (r) { return compactScoreRow_(r, 'KR'); });
   var scoresUS = safeTable_('scores_us').filter(function (r) { return r.code; }).map(function (r) { return compactScoreRow_(r, 'US'); });
 
-  // 최근 알림 20건 & 최근 실행 기록 30건(키 가림 보장)
   var alerts = safeTable_('alerts_log').slice(-20).reverse().map(function (r) {
     return { ts: String(r.ts || ''), market: String(r.market || ''), code: String(r.code || ''), type: String(r.type || ''), message: String(r.message || '') };
   });
@@ -252,17 +263,153 @@ function getDashboardData() {
     scoresKR: scoresKR,
     scoresUS: scoresUS,
     valuations: valByKey,
+    quals: qualByKey,
     alerts: alerts,
     runLog: runLog,
     usFreshness: usFreshness
   };
 }
 
-/**
- * 종목 상세 '지금 기준 새로고침' 버튼:
- * 1종목의 현재가·시가총액을 GOOGLEFINANCE로 즉시 조회하고,
- * 저장된 최근 4분기 순이익(ni_ttm) 기준 실시간 PER·PBR을 계산해 돌려준다(모르면 null=N/A).
- */
+// ============================================================
+// v0.8.1 입력 저장 (현금·안전장치·보유·★관심·관심이유; 손절가는 보호)
+// ============================================================
+
+/** settings에 키가 없으면 새 행을 추가하고, 있으면 값만 갱신 */
+function upsertSetting_(key, value, desc) {
+  var sh = sheet_('settings');
+  var rows = readTable_('settings');
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].key === key) {
+      sh.getRange(i + 2, 2).setValue(value);
+      return;
+    }
+  }
+  appendRows_(sh, [[key, value, desc || '웹 앱에서 저장']]);
+}
+
+function saveCashAndGuards(payload) {
+  var p = payload || {};
+  if (p.cashKrw !== undefined) upsertSetting_('CASH_KRW', p.cashKrw === '' ? '' : Math.max(0, Number(p.cashKrw) || 0), '보유 현금 원화(원, 웹 앱)');
+  if (p.cashUsd !== undefined) upsertSetting_('CASH_USD', p.cashUsd === '' ? '' : Math.max(0, Number(p.cashUsd) || 0), '보유 현금 달러($, 웹 앱)');
+  if (p.maxPosKrw !== undefined) upsertSetting_('MAX_POSITION_KRW', p.maxPosKrw === '' ? '' : Math.max(0, Number(p.maxPosKrw) || 0), '안전장치: 종목당 최대 금액(원)');
+  if (p.maxHoldings !== undefined) upsertSetting_('MAX_HOLDINGS', p.maxHoldings === '' ? '' : Math.max(1, Math.round(Number(p.maxHoldings) || 1)), '안전장치: 최대 보유 종목 수');
+  if (p.maxHitPct !== undefined) upsertSetting_('MAX_HIT_PCT', p.maxHitPct === '' || p.maxHitPct === null ? '' : Math.max(0, Number(p.maxHitPct) || 0), '안전장치: 1종목 손절 시 최대 타격(총자산 %, 웹 앱)');
+  return { ok: true, savedAt: nowLocal_('KR', 'yyyy-MM-dd HH:mm:ss') };
+}
+
+/** 보유 종목의 수량(qty)·평단가(buy_price)·메모(note)만 수정. 손절가(stop_price)는 절대 수정하지 않는다. */
+function updateHoldingRow(market, code, qty, buyPrice, note) {
+  var m = String(market || '').toUpperCase();
+  var c = Lib.normCode(m, code);
+  var sh = sheet_('holdings');
+  var head = APP.SHEETS.holdings;
+  var rows = readTable_('holdings');
+  var jQty = head.indexOf('qty') + 1;
+  var jBuy = head.indexOf('buy_price') + 1;
+  var jNote = head.indexOf('note') + 1;
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (String(r.status || 'open').toLowerCase() === 'open' &&
+        String(r.market || '').toUpperCase() === m &&
+        Lib.normCode(m, r.code) === c) {
+      if (qty !== undefined && qty !== null && qty !== '') sh.getRange(i + 2, jQty).setValue(Math.max(0, Number(qty) || 0));
+      if (buyPrice !== undefined && buyPrice !== null && buyPrice !== '') sh.getRange(i + 2, jBuy).setValue(Math.max(0, Number(buyPrice) || 0));
+      if (note !== undefined && note !== null) sh.getRange(i + 2, jNote).setValue(String(note));
+      return { ok: true, key: m + ':' + c };
+    }
+  }
+  return { ok: false, message: '보유 중인 종목을 찾지 못했어요: ' + m + ':' + c };
+}
+
+/** ★ 별표 토글: watchlist에 active로 추가하거나 기존 active 행을 removed로 변경 */
+function toggleWatchlistItem(market, code, name, exchange, reason) {
+  var m = String(market || 'KR').toUpperCase();
+  var c = Lib.normCode(m, code);
+  var sh = sheet_('watchlist');
+  var head = APP.SHEETS.watchlist;
+  var rows = readTable_('watchlist');
+  var today = todayLocal_('KR');
+  var jStatus = head.indexOf('status') + 1;
+  var jRemDate = head.indexOf('removed_date') + 1;
+  var jRemReason = head.indexOf('removed_reason') + 1;
+
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (String(r.market || '').toUpperCase() === m &&
+        Lib.normCode(m, r.code) === c &&
+        String(r.status || 'active').toLowerCase() === 'active') {
+      sh.getRange(i + 2, jStatus).setValue('removed');
+      sh.getRange(i + 2, jRemDate).setNumberFormat('@').setValue(today);
+      sh.getRange(i + 2, jRemReason).setValue('웹 앱 ★ 해제');
+      return { ok: true, watched: false, key: m + ':' + c };
+    }
+  }
+
+  var exch = exchange || (m === 'KR' ? 'KRX' : 'NASDAQ');
+  if (m === 'US' && !exchange) {
+    var uRow = safeTable_('universe_us').filter(function (x) { return Lib.normCode('US', x.code) === c; })[0];
+    if (uRow && uRow.exchange) exch = String(uRow.exchange);
+  }
+  var newRow = [m, exch, c, String(name || c), today, String(reason || '★ 웹 앱에서 추가'), 'active', '', '', '', ''];
+  var nextRow = Math.max(2, sh.getLastRow() + 1);
+  sh.getRange(nextRow, 3).setNumberFormat('@');
+  sh.getRange(nextRow, 5).setNumberFormat('@');
+  sh.getRange(nextRow, 1, 1, head.length).setValues([newRow]);
+  return { ok: true, watched: true, key: m + ':' + c };
+}
+
+function updateWatchReason(market, code, reason) {
+  var m = String(market || '').toUpperCase();
+  var c = Lib.normCode(m, code);
+  var sh = sheet_('watchlist');
+  var head = APP.SHEETS.watchlist;
+  var rows = readTable_('watchlist');
+  var jReason = head.indexOf('reason') + 1;
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (String(r.market || '').toUpperCase() === m &&
+        Lib.normCode(m, r.code) === c &&
+        String(r.status || 'active').toLowerCase() === 'active') {
+      sh.getRange(i + 2, jReason).setValue(String(reason || ''));
+      return { ok: true, key: m + ':' + c };
+    }
+  }
+  return { ok: false, message: '관심 종목을 찾지 못했어요: ' + m + ':' + c };
+}
+
+/** v0.8.2: 정성 분석(qual 탭) 저장 */
+function saveQualNote(market, code, name, q) {
+  var m = String(market || 'KR').toUpperCase();
+  var c = Lib.normCode(m, code);
+  var sh = ensureSheetLocal_('qual');
+  var head = APP.SHEETS.qual;
+  var rows = readTable_('qual');
+  var now = todayLocal_('KR');
+  var rowVals = [
+    m, c, String(name || c), now,
+    String(q.rev_mix || ''), String(q.moat_level || ''), String(q.moat_tags || ''),
+    String(q.swot_s || ''), String(q.swot_w || ''), String(q.swot_o || ''), String(q.swot_t || ''),
+    String(q.pre_mortem || '')
+  ];
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].market || '').toUpperCase() === m && Lib.normCode(m, rows[i].code) === c) {
+      sh.getRange(i + 2, 2).setNumberFormat('@');
+      sh.getRange(i + 2, 4).setNumberFormat('@');
+      sh.getRange(i + 2, 1, 1, head.length).setValues([rowVals]);
+      return { ok: true, updated_at: now };
+    }
+  }
+  var nextRow = Math.max(2, sh.getLastRow() + 1);
+  sh.getRange(nextRow, 2).setNumberFormat('@');
+  sh.getRange(nextRow, 4).setNumberFormat('@');
+  sh.getRange(nextRow, 1, 1, head.length).setValues([rowVals]);
+  return { ok: true, updated_at: now };
+}
+
+// ============================================================
+// v0.8.2 종목 상세 지연 로딩 (실시간 PER/PBR · DART 공시 · 주요 경제지 뉴스 · 커뮤니티 링크)
+// ============================================================
+
 function refreshSingleStock(market, code) {
   var m = String(market || 'KR').toUpperCase();
   var c = Lib.normCode(m, code);
@@ -281,28 +428,102 @@ function refreshSingleStock(market, code) {
   var perOld = numOrNull_(row.per_now);
   var pbrOld = numOrNull_(row.pbr_now);
   var perLive = (mcap !== null && mcap > 0 && niTtm !== null && niTtm > 0)
-    ? Math.round((mcap / niTtm) * 100) / 100
-    : null;
+    ? Math.round((mcap / niTtm) * 100) / 100 : null;
   var pbrLive = (perLive !== null && perOld !== null && perOld > 0 && pbrOld !== null && pbrOld > 0)
-    ? Math.round((pbrOld * (perLive / perOld)) * 100) / 100
-    : null;
+    ? Math.round((pbrOld * (perLive / perOld)) * 100) / 100 : null;
   return {
     ok: price !== null,
-    market: m,
-    code: c,
-    price: price,
-    high52: numOrNull_(q.high52),
-    marketcap: mcap,
+    market: m, code: c, price: price, high52: numOrNull_(q.high52), marketcap: mcap,
     tradetime: q.tradetime ? Utilities.formatDate(q.tradetime, APP.TZ[m] || APP.TZ.KR, 'yyyy-MM-dd HH:mm') : '',
-    per_live: perLive,
-    pbr_live: pbrLive,
+    per_live: perLive, pbr_live: pbrLive,
     refreshedAt: nowLocal_('KR', 'yyyy-MM-dd HH:mm:ss')
   };
 }
 
-/** 기록 탭에서 한국 400종목 재무 백그라운드 수집을 수동 시작할 때 호출 */
+var MAJOR_NEWS_KR = ['한국경제', '매일경제', '서울경제', '파이낸셜뉴스', '이데일리', '연합뉴스', '조선비즈', '머니투데이', '아시아경제', '헤럴드경제'];
+var MAJOR_NEWS_US = ['Reuters', 'Bloomberg', 'Wall Street Journal', 'WSJ', 'CNBC', 'Financial Times', 'MarketWatch', 'Barron'];
+
+function fetchMajorNews_(market, query) {
+  var m = String(market || 'KR').toUpperCase();
+  var hl = m === 'KR' ? 'ko&gl=KR&ceid=KR:ko' : 'en-US&gl=US&ceid=US:en';
+  var url = 'https://news.google.com/rss/search?q=' + encodeURIComponent(query) + '&hl=' + hl;
+  var out = [];
+  try {
+    var xml = UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText();
+    var doc = XmlService.parse(xml);
+    var items = doc.getRootElement().getChild('channel').getChildren('item');
+    var allow = m === 'KR' ? MAJOR_NEWS_KR : MAJOR_NEWS_US;
+    for (var i = 0; i < items.length && out.length < 5; i++) {
+      var title = items[i].getChildText('title') || '';
+      var link = items[i].getChildText('link') || '';
+      var pub = items[i].getChildText('pubDate') || '';
+      var srcEl = items[i].getChild('source');
+      var src = srcEl ? srcEl.getText() : '';
+      var okSrc = allow.some(function (a) { return src.indexOf(a) >= 0 || title.indexOf(a) >= 0; });
+      if (!okSrc) continue;
+      out.push({ title: title, link: link, source: src || '주요 경제지', date: pub ? pub.slice(0, 16) : '' });
+    }
+  } catch (e) {}
+  return out;
+}
+
+/** 종목 상세를 열었을 때 1종목의 공시·주요 경제지 뉴스·커뮤니티 링크를 지연 로딩 */
+function getStockExtras(market, code, name) {
+  var m = String(market || 'KR').toUpperCase();
+  var c = Lib.normCode(m, code);
+  var nm = String(name || c);
+  var filings = [];
+  var filingLink = '';
+
+  if (m === 'KR') {
+    var uRow = safeTable_('universe').filter(function (r) { return Lib.normCode('KR', r.code) === c; })[0];
+    var cc = uRow && uRow.corp_code ? String(uRow.corp_code) : '';
+    filingLink = 'https://dart.fss.or.kr/dsab007/main.do';
+    try {
+      var key = props_().getProperty('DART_KEY');
+      if (key && cc) {
+        var bgn = Lib.addDays(todayLocal_('KR'), -180).replace(/-/g, '');
+        var url = 'https://opendart.fss.or.kr/api/list.json?crtfc_key=' + encodeURIComponent(key) +
+          '&corp_code=' + encodeURIComponent(cc) + '&bgn_de=' + bgn + '&page_count=5';
+        var j = JSON.parse(UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText());
+        if (j && j.status === '000' && j.list) {
+          filings = j.list.slice(0, 5).map(function (it) {
+            var d = String(it.rcept_dt || '');
+            return {
+              date: d.length === 8 ? d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8) : d,
+              title: String(it.report_nm || ''),
+              url: it.rcept_no ? 'https://dart.fss.or.kr/dsaf001/main.do?rcpNo=' + it.rcept_no : filingLink
+            };
+          });
+        }
+      }
+    } catch (e) {}
+  } else {
+    var usRow = safeTable_('universe_us').filter(function (r) { return Lib.normCode('US', r.code) === c; })[0];
+    var cik = usRow && usRow.cik ? String(usRow.cik).replace(/^0+/, '') : '';
+    filingLink = cik
+      ? 'https://www.sec.gov/edgar/browse/?CIK=' + ('0000000000' + cik).slice(-10)
+      : 'https://www.sec.gov/edgar/searchedgar/companysearch';
+    filings = [{ date: 'SEC EDGAR', title: nm + ' 공식 10-K / 10-Q / 8-K 공시 바로가기', url: filingLink }];
+  }
+
+  var news = fetchMajorNews_(m, m === 'KR' ? nm + ' 주식' : c + ' stock');
+  var communityLinks = m === 'KR'
+    ? [
+        { label: '네이버 금융 종목토론실 (참고용·미확인 의견)', url: 'https://finance.naver.com/item/board.naver?code=' + encodeURIComponent(c) },
+        { label: 'DART 전자공시시스템', url: filingLink }
+      ]
+    : [
+        { label: 'Yahoo Finance Conversations (참고용·미확인 의견)', url: 'https://finance.yahoo.com/quote/' + encodeURIComponent(c) + '/community/' },
+        { label: 'SEC EDGAR 공식 공시', url: filingLink }
+      ];
+
+  return { filings: filings, news: news, communityLinks: communityLinks };
+}
+
 function startFundKRFromWeb() {
   if (typeof startFundKR !== 'function') return { ok: false, message: 'Fund.gs가 프로젝트에 없습니다.' };
   startFundKR();
   return { ok: true, message: '한국 재무 백그라운드 수집을 예약했어요. 끝나면 메일로 알려 드립니다.' };
 }
+```

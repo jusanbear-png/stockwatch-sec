@@ -8,7 +8,9 @@ class Parity(unittest.TestCase):
         P = json.load(open(os.path.join(os.path.dirname(__file__), '..', 'shared', 'parity_cases.json'), encoding='utf-8'))
         for t in P['cases']:
             m = dict(t['m']); m['nip3'] = m.pop('ni')
-            got = S.score_continuous(m, t['sector_roe'], False, P['cfg'], t['sec_per'], t['sec_pbr'])
+            sroe = S.median(t['sector_roe_samples']) if 'sector_roe_samples' in t else t['sector_roe']
+            if 'sector_roe_samples' in t: self.assertAlmostEqual(sroe, t['sector_roe'], places=6, msg=t['name'] + ' sector_roe')
+            got = S.score_continuous(m, sroe, False, P['cfg'], t['sec_per'], t['sec_pbr'])
             for k, e in t['expect'].items():
                 if e == 'N/A': self.assertNotIsInstance(got[k], (int, float), t['name'] + ' ' + k)
                 else: self.assertAlmostEqual(got[k], e, places=3, msg=t['name'] + ' ' + k)

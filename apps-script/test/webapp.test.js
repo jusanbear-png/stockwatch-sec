@@ -1,4 +1,3 @@
-```javascript
 // v0.8.2 최종 웹 앱(WebApp.gs + Dashboard.html) 단위·저장·보안·원칙 시험
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 
@@ -140,4 +139,3 @@ t('Dashboard.html 원칙 준수(하프 켈리·승률 없음, 입력 저장·채
 
 console.log('webapp ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
-```

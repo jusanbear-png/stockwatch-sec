@@ -404,5 +404,29 @@ t('잘못된 키(010)는 오류로 멈춤', () => {
   assert.strictEqual(JSON.parse(props.FUND_STATE).stage, 'stopped', '키 문제면 멈춤');
   assert.strictEqual(triggers.filter(x => x.h === 'fundContinue').length, 0, '감시용 예약도 지움');
 });
+t('한국 scores 월 1회 스냅숏 보존(scores_history)', () => {
+  assert.ok(main.getSheetByName('scores_history'), 'setup이 scores_history 탭 생성');
+  assert.strictEqual(tab('scores_history')[0].length, 25, 'scores_history 25열');
+  // 앞서 rescoreKR()에서 같은 달 스냅숏이 이미 저장됐으므로 행 수 확인
+  const initRows = obj('scores_history');
+  assert.strictEqual(initRows.length, 4, '첫 점수 계산 시 4행 스냅숏 자동 저장: ' + initRows.length);
+  const ym0 = String(initRows[0].snapshot_date).slice(0, 7);
+  // 같은 달 재호출(force=false)은 중복 저장 없이 건너뜀
+  const skipMsg = run("snapshotScoresKR_(false, '" + ym0 + "-28')");
+  assert.ok(/건너뜀/.test(skipMsg), skipMsg);
+  assert.strictEqual(obj('scores_history').length, 4, '같은 달 중복 저장 없음');
+  // 수동 갱신(force=true)은 해당 월만 덮어쓰고 누적 행 수 유지
+  const repMsg = run("snapshotScoresKR_(true, '" + ym0 + "-29')");
+  assert.ok(/갱신/.test(repMsg), repMsg);
+  const afterRep = obj('scores_history');
+  assert.strictEqual(afterRep.length, 4, '수동 갱신 후에도 4행 유지');
+  assert.strictEqual(afterRep[0].snapshot_date, ym0 + '-29', '갱신 날짜 반영');
+  // 다음 달 호출(force=false)은 새 스냅숏 누적
+  const nextMsg = run("snapshotScoresKR_(false, '2027-01-04')");
+  assert.ok(/저장/.test(nextMsg), nextMsg);
+  const afterNext = obj('scores_history');
+  assert.strictEqual(afterNext.length, 8, '다음 달 누적 8행');
+  assert.ok(afterNext.some(r => r.snapshot_date === '2027-01-04' && r.code === '005930' && r.total !== '' && r.total_known !== ''), '핵심 열 보존');
+});
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

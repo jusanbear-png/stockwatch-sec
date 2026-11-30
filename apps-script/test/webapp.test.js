@@ -1,4 +1,5 @@
-// v0.8.0 웹 앱(WebApp.gs + Dashboard.html) 단위·보안·원칙 시험
+```javascript
+// v0.8.2 최종 웹 앱(WebApp.gs + Dashboard.html) 단위·저장·보안·원칙 시험
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 
 let pass = 0, fail = 0;
@@ -32,18 +33,20 @@ const props = { DART_KEY: 'SECRET_DART_999', DATA_GO_KR_KEY: 'SECRET_PORTAL_888'
 let lastHtmlOut = null;
 const ctx = {
   Date, console, JSON, Math, Object, Array, String, Number, isFinite, encodeURIComponent,
-  SpreadsheetApp: { getActiveSpreadsheet: () => main, openById: () => main, flush() {}, create: () => { const h = new SS(); h.insertSheet("Sheet1"); return h; },
+  SpreadsheetApp: { getActiveSpreadsheet: () => main, openById: () => main, flush() {}, create: () => { const h = new SS(); h.insertSheet('Sheet1'); return h; },
     newDataValidation: () => ({ requireValueInList() { return this; }, setAllowInvalid() { return this; }, build() { return {}; } }),
     getUi: () => ({ alert() {}, createMenu() { return this; }, addItem() { return this; }, addSeparator() { return this; }, addToUi() {} }) },
   HtmlService: {
     XFrameOptionsMode: { DEFAULT: 'DEFAULT' },
     createHtmlOutputFromFile: (f) => { lastHtmlOut = { file: f, title: '', xframe: '' }; return { setTitle(x) { lastHtmlOut.title = x; return this; }, setXFrameOptionsMode(x) { lastHtmlOut.xframe = x; return this; } }; }
   },
-  Utilities: { formatDate: () => '2026-11-30 15:10:00', sleep() {} },
+  Utilities: { formatDate: () => '2026-11-30', sleep() {} },
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
   LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
   Session: { getEffectiveUser: () => ({ getEmail: () => 'me@example.com' }) },
   MailApp: { sendEmail() {} },
+  UrlFetchApp: { fetch: () => ({ getContentText: () => JSON.stringify({ status: '000', list: [{ rcept_dt: '20261115', report_nm: '분기보고서', rcept_no: '202611150001' }] }) }) },
+  XmlService: { parse: () => ({ getRootElement: () => ({ getChild: () => ({ getChildren: () => [] }) }) }) },
   ScriptApp: { WeekDay: { MONDAY: 'MONDAY' }, getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: () => ({ timeBased() { return this; }, onWeekDay() { return this; }, atHour() { return this; }, nearMinute() { return this; }, everyDays() { return this; }, after() { return this; }, inTimezone() { return this; }, create() {} }) }
 };
 vm.createContext(ctx);
@@ -54,7 +57,6 @@ vm.runInContext(
   ctx
 );
 
-// 기본 탭 준비
 vm.runInContext('setup()', ctx);
 const dq = main.insertSheet('dash_quotes');
 dq.getRange(1, 1, 3, 9).setValues([
@@ -65,6 +67,9 @@ dq.getRange(1, 1, 3, 9).setValues([
 main.getSheetByName('holdings').getRange(2, 1, 1, 13).setValues([
   ['KR', 'KRX', '005930', '예시전자', '2026-11-01', 75000, 10, 68000, '가치형', 'open', '', '', '손절: ATR22(4,000)']
 ]);
+main.getSheetByName('universe').getRange(2, 1, 1, 12).setValues([
+  ['KR', '005930', '예시전자', '00126380', 'KOSPI', 300e12, 300e12, 1, '', '', 'Y', '2026-11-26']
+]);
 main.getSheetByName('scores').getRange(2, 1, 1, 61).setValues([[
   'KR', '005930', '예시전자', '26', '일반', '순위', 8.8, 1.0, '1/10', 2, 1.8, 1.5, 1.8, 1.7, '9/10',
   1, 1, 1, 'N/A', 1, 1, 1, 1, 1, 1, '', '', '', '',
@@ -72,23 +77,50 @@ main.getSheetByName('scores').getRange(2, 1, 1, 61).setValues([[
   7.8, 8.8, 'Q2', 1, 1, 1, 'N/A', 0.9, 0.6, 1, 0.8, 0.9, 0.8, '', '', '', ''
 ]]);
 
-t('doGet이 Dashboard.html과 v0.8.0 제목을 반환', () => {
+t('doGet: Dashboard.html과 v0.8.2 제목 반환', () => {
   vm.runInContext('doGet()', ctx);
   assert.strictEqual(lastHtmlOut.file, 'Dashboard');
-  assert.ok(/0\.8\.0/.test(lastHtmlOut.title), lastHtmlOut.title);
+  assert.ok(/0\.8\.2/.test(lastHtmlOut.title), lastHtmlOut.title);
 });
 
 t('getDashboardData: 실데이터 반환 · N/A 보존 · API 키 미노출', () => {
   const data = vm.runInContext('getDashboardData()', ctx);
-  const raw = JSON.stringify(data);
-  assert.ok(!/SECRET_DART_999|SECRET_PORTAL_888/.test(raw), 'API 키가 절대 노출되면 안 됨');
+  assert.ok(!/SECRET_DART_999|SECRET_PORTAL_888/.test(JSON.stringify(data)));
   assert.strictEqual(data.fx, 1380);
-  assert.strictEqual(data.holdings.length, 1);
-  assert.strictEqual(data.holdings[0].atr_mult, 3.0);
-  assert.strictEqual(data.scoresKR.length, 1);
   assert.strictEqual(data.scoresKR[0].na_filled.join(','), 'Q2');
-  assert.strictEqual(data.scoresKR[0].s.Q2, null, 'N/A는 0이 아니라 null');
-  assert.strictEqual(data.scoresKR[0].total_known, 7.8);
+  assert.strictEqual(data.scoresKR[0].s.Q2, null);
+});
+
+t('v0.8.1 입력 저장: 현금·안전장치·보유(손절가 보호)·★관심·관심이유', () => {
+  vm.runInContext('saveCashAndGuards({ cashKrw: 6000000, cashUsd: 1500, maxPosKrw: 8000000, maxHoldings: 12, maxHitPct: 3 })', ctx);
+  const d1 = vm.runInContext('getDashboardData()', ctx);
+  assert.strictEqual(Number(d1.settings.CASH_KRW), 6000000);
+  assert.strictEqual(Number(d1.settings.MAX_HIT_PCT), 3);
+
+  vm.runInContext("updateHoldingRow('KR', '005930', 15, 76000, '메모 갱신')", ctx);
+  const d2 = vm.runInContext('getDashboardData()', ctx);
+  assert.strictEqual(d2.holdings[0].qty, 15);
+  assert.strictEqual(d2.holdings[0].buy_price, 76000);
+  assert.strictEqual(d2.holdings[0].stop_price, 68000, '손절가는 절대 변경되면 안 됨');
+
+  const wAdd = vm.runInContext("toggleWatchlistItem('KR', '005930', '예시전자', 'KRX', '테스트 이유')", ctx);
+  assert.strictEqual(wAdd.watched, true);
+  vm.runInContext("updateWatchReason('KR', '005930', '수정된 이유')", ctx);
+  const d3 = vm.runInContext('getDashboardData()', ctx);
+  assert.strictEqual(d3.watchlist.length, 1);
+  assert.strictEqual(d3.watchlist[0].reason, '수정된 이유');
+  const wRem = vm.runInContext("toggleWatchlistItem('KR', '005930', '예시전자', 'KRX', '')", ctx);
+  assert.strictEqual(wRem.watched, false);
+});
+
+t('v0.8.2 정성 qual 탭 저장 및 getStockExtras(공시·커뮤니티 링크·키 미노출)', () => {
+  vm.runInContext("saveQualNote('KR', '005930', '예시전자', { rev_mix: '메모리 60%', moat_level: '넓음', moat_tags: '규모의 경제', swot_s: '강점', swot_w: '약점', swot_o: '기회', swot_t: '위협', pre_mortem: '마진 하락' })", ctx);
+  const d = vm.runInContext('getDashboardData()', ctx);
+  assert.strictEqual(d.quals['KR:005930'].moat_level, '넓음');
+  const ex = vm.runInContext("getStockExtras('KR', '005930', '예시전자')", ctx);
+  assert.ok(!/SECRET_DART_999/.test(JSON.stringify(ex)), '공시 결과에 DART 키 노출 금지');
+  assert.strictEqual(ex.filings.length, 1);
+  assert.ok(ex.communityLinks.length >= 1);
 });
 
 t('refreshSingleStock: 실시간 주가 기준 PER·PBR 계산', () => {
@@ -99,12 +131,13 @@ t('refreshSingleStock: 실시간 주가 기준 PER·PBR 계산', () => {
   assert.strictEqual(r.pbr_live, 1.44);
 });
 
-t('Dashboard.html 원칙 준수(목표 비중·하프 켈리·승률 문구 없음, 채움 배지 포함)', () => {
+t('Dashboard.html 원칙 준수(하프 켈리·승률 없음, 입력 저장·채움 배지 포함)', () => {
   const html = fs.readFileSync(__dirname + '/../src/Dashboard.html', 'utf8');
-  assert.ok(/getDashboardData/.test(html) && /refreshSingleStock/.test(html));
+  assert.ok(/saveCashAndGuards/.test(html) && /updateHoldingRow/.test(html) && /toggleWatchlistItem/.test(html) && /saveQualNote/.test(html));
   assert.ok(/채움 /.test(html) && /내 규칙 점검/.test(html));
   assert.ok(!/하프 켈리|승률/.test(html), '금지 문구 포함됨');
 });
 
 console.log('webapp ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
+```

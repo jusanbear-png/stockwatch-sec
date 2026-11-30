@@ -4,6 +4,7 @@
 
 | 날짜 | 버전 | 파일·함수 | 바꾼 내용 | 이유 | 확인 결과 |
 | --- | --- | --- | --- | --- | --- |
+| 2026-11-30 | v0.8.0 | WebApp.gs, Dashboard.html, Code.gs(분기 자동 수집), webapp.test.js | Apps Script 웹 앱(읽기 전용 7탭·상단 새로고침·1종목 실시간 PER/PBR 새로고침·채움 n개 배지) 추가 및 4·5·8·11월 한국 재무 자동 수집 연동 | Claude 아티팩트에서 독립해 내 구글 계정 전용 웹 앱으로 직접 실행·조회 | 시험 통과(JS 25·50·49·31·4, Py 20) |
 | 2026-11-30 | v0.7.6 | Fund.gs(computeScoresKR_), sec_scores.py(main), Code.gs(VERSION·설명), shared/parity_cases.json, parity 시험 | 섹터 ROE 기준을 평균(mean) → 중앙값(median)으로 한·미 동시 통일 및 극단값 parity 사례 추가 | 일부 초고ROE 극단값이 섹터 평균을 끌어올려 정상 기업이 저평가되는 왜곡 제거(PER·PBR 중앙값과 일관성) | 시험 통과(JS 25·50·49, Py 20, 한·미 일치 31) |
 | 2026-11-30 | v0.7.5 | Code.gs(scores_history·weeklyHeartbeat), Fund.gs(snapshotScoresKR_·메뉴), fund.test.js | 한국 scores 월 1회 스냅숏을 scores_history 탭(25열)에 자동 누적(같은 달 중복 방지, 수동 갱신 메뉴 추가) | 한국 점수는 덮어써져 과거가 남지 않으므로 3·6·12개월 전진 검증 이력 확보 | 시험 통과(JS 25·50·49, 한·미 일치 20) |
 | 2026-11-30 | v0.7.4 | Fund.gs(FLib.fillNA, computeScoresKR_), sec_scores.py(fill_na), Code.gs(scores 헤더) | 모르는 조건(N/A)을 동종 중앙값(업종→대분류→전체)으로 채워 순위용 total 계산. total_known·total_max·na_filled·s_* 17열 추가 | 0점 처리 시 상위 100곳 중 98곳이 자료 완비 회사(모집단 62%)로 쏠림. 평균×10은 반대로 낙관 쏠림 | 시험 통과(JS 24·49·49, Py 20, 한·미 일치 20) |

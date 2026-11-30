@@ -1,5 +1,6 @@
+```text
 /**
- * 종목 감시 프로그램 (v0.8.0) — 설계서 v1.3
+ * 종목 감시 프로그램 (v0.8.2) — 설계서 v1.3
  *
  * 1단계 범위
  *   - 시트 구조 만들기(setup), API 키 저장
@@ -13,6 +14,7 @@
  *   - 가치형 기준값은 Claude가 계산해 valuation 탭에 기록(시트 프로그램은 비교만)
  *   - v0.4.0: 손절가 자동 상향(종가 − 3×ATR22, 올라갈 때만), 한국 빈 날짜 자동 채움(금융위원회 최근 14일),
  *     backfill_inbox 자동 가져오기(고가·저가 포함), 안전장치 설정 칸(비워 두면 동작 없음)
+ *   - v0.8.2: 웹 앱 최종 통합(v0.8.1 현금·안전장치·보유·★관심·관심이유 저장 + v0.8.2 종목 상세 DART공시·주요경제지뉴스·커뮤니티링크·내재가치밴드·qual 정성탭)
  *   - v0.8.0: Apps Script 웹 앱(WebApp.gs·Dashboard.html 7탭 읽기 전용·새로고침·1종목 실시간 PER/PBR) + 분기 한국 재무 자동 수집(4·5·8·11월 첫 월요일)
  *   - v0.7.6: 섹터 ROE 기준을 평균 → 중앙값으로 통일(Fund·sec_scores·parity 동시 변경, 극단값 영향 제거)
  *   - v0.7.5: 한국 scores 월 1회 스냅숏 보존(scores_history 탭 — 전진 검증용, 같은 달 중복 방지·수동 갱신 메뉴)
@@ -34,7 +36,7 @@
 // ============================================================
 
 var APP = {
-  VERSION: '0.8.0',
+  VERSION: '0.8.2',
   TZ: { KR: 'Asia/Seoul', US: 'America/New_York' },
   SESSION: { KR: { open: '09:00', close: '15:30' }, US: { open: '09:30', close: '16:00' } },
   SHEETS: {
@@ -57,6 +59,7 @@ var APP = {
       'total_known', 'total_max', 'na_filled', 's_P1', 's_P2', 's_Q1', 's_Q2', 's_G1', 's_G2', 's_V1', 's_V2', 's_S1', 's_S2', 's_F1', 's_F2', 's_F3', 's_F4'],
     scores_history: ['snapshot_date', 'code', 'name', 'sector', 'type', 'status', 'total', 'total_known', 'total_max', 'na_filled', 'mcap_asof',
       's_P1', 's_P2', 's_Q1', 's_Q2', 's_G1', 's_G2', 's_V1', 's_V2', 's_S1', 's_S2', 's_F1', 's_F2', 's_F3', 's_F4'],
+    qual: ['market', 'code', 'name', 'updated_at', 'rev_mix', 'moat_level', 'moat_tags', 'swot_s', 'swot_w', 'swot_o', 'swot_t', 'pre_mortem'],
     kr_yearend: ['code']
   },
   HISTORY_SHEET: 'prices_daily',
@@ -72,6 +75,7 @@ var APP = {
     fundamentals: ['code', 'corp_code'],
     scores: ['code', 'sector'],
     scores_history: ['snapshot_date', 'code', 'sector', 'mcap_asof'],
+    qual: ['code', 'updated_at'],
     kr_yearend: ['code']
   },
   QUOTE_ATTRS: ['price', 'high52', 'volumeavg', 'marketcap', 'volume', 'high', 'low', 'tradetime', 'datadelay', 'closeyest'],
@@ -1358,3 +1362,4 @@ function weeklyHeartbeat() {
     return sum.healthy ? '정상' : '확인 필요';
   });
 }
+```

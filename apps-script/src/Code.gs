@@ -1,5 +1,5 @@
 /**
- * 종목 감시 프로그램 (v0.7.4) — 설계서 v1.3
+ * 종목 감시 프로그램 (v0.7.5) — 설계서 v1.3
  *
  * 1단계 범위
  *   - 시트 구조 만들기(setup), API 키 저장
@@ -13,6 +13,7 @@
  *   - 가치형 기준값은 Claude가 계산해 valuation 탭에 기록(시트 프로그램은 비교만)
  *   - v0.4.0: 손절가 자동 상향(종가 − 3×ATR22, 올라갈 때만), 한국 빈 날짜 자동 채움(금융위원회 최근 14일),
  *     backfill_inbox 자동 가져오기(고가·저가 포함), 안전장치 설정 칸(비워 두면 동작 없음)
+ *   - v0.7.5: 한국 scores 월 1회 스냅숏 보존(scores_history 탭 — 전진 검증용, 같은 달 중복 방지·수동 갱신 메뉴)
  *   - v0.7.4: scores 탭 끝에 total_known·total_max·na_filled·조건별 연속 점수(s_*) 17열 추가(Fund v0.7.4와 짝)
  *   - v0.7.3: 연속 점수 경계값 6개를 settings에 노출(Fund v0.7.1~v0.7.3과 짝), valuation 탭에 low_value·high_value 열 추가(내재가치 범위)
  *   - v0.7.0(Gemini 피드백 반영): 손절 충족·미실행은 [긴급 손절] 별도 메일, 분할·권리락 의심 급락은 손절 판정 보류,
@@ -31,7 +32,7 @@
 // ============================================================
 
 var APP = {
-  VERSION: '0.7.4',
+  VERSION: '0.7.5',
   TZ: { KR: 'Asia/Seoul', US: 'America/New_York' },
   SESSION: { KR: { open: '09:00', close: '15:30' }, US: { open: '09:30', close: '16:00' } },
   SHEETS: {
@@ -52,6 +53,8 @@ var APP = {
       'F1_흑자3년', 'F2_ROE업종이상', 'F3_PBR하위30', 'F4_주주환원40',
       'roe', 'per_now', 'pbr_now', 'per_pct', 'pbr_pct', 'netdebt_ebitda', 'shr', 'rev_ttm', 'ni_ttm', 'fs_div', 'latest_report', 'mcap_asof', 'sector_n', 'badge', 'note',
       'total_known', 'total_max', 'na_filled', 's_P1', 's_P2', 's_Q1', 's_Q2', 's_G1', 's_G2', 's_V1', 's_V2', 's_S1', 's_S2', 's_F1', 's_F2', 's_F3', 's_F4'],
+    scores_history: ['snapshot_date', 'code', 'name', 'sector', 'type', 'status', 'total', 'total_known', 'total_max', 'na_filled', 'mcap_asof',
+      's_P1', 's_P2', 's_Q1', 's_Q2', 's_G1', 's_G2', 's_V1', 's_V2', 's_S1', 's_S2', 's_F1', 's_F2', 's_F3', 's_F4'],
     kr_yearend: ['code']
   },
   HISTORY_SHEET: 'prices_daily',
@@ -66,6 +69,7 @@ var APP = {
     universe: ['code', 'corp_code', 'as_of'],
     fundamentals: ['code', 'corp_code'],
     scores: ['code', 'sector'],
+    scores_history: ['snapshot_date', 'code', 'sector', 'mcap_asof'],
     kr_yearend: ['code']
   },
   QUOTE_ATTRS: ['price', 'high52', 'volumeavg', 'marketcap', 'volume', 'high', 'low', 'tradetime', 'datadelay', 'closeyest'],
@@ -774,6 +778,7 @@ function onOpen() {
     .addSeparator()
     .addItem('진행 상황 보기', 'showFundStatus')
     .addItem('점수만 다시 계산(문턱을 바꿨을 때)', 'rescoreKR')
+    .addItem('한국 점수 스냅숏 지금 저장(scores_history)', 'snapshotScoresKRMenu')
     .addItem('수집 멈추기', 'stopFund')
     .addToUi();
 }
@@ -1300,6 +1305,7 @@ function sendDigest_(market, today, parts) {
 
 function weeklyHeartbeat() {
   if (typeof importUS_ === 'function') try { importUS_(); } catch (e) { log_('importUS', 'ERROR', e && e.message ? e.message : e); }   // 미국 점수는 GitHub가 월요일 07:00에 갱신
+  if (typeof snapshotScoresKR_ === 'function') try { snapshotScoresKR_(false); } catch (e) { log_('scoresSnapshot', 'ERROR', e && e.message ? e.message : e); }   // v0.7.5: 월 1회 한국 scores 스냅숏
   runJob_('weeklyHeartbeat', function () {
     var today = todayLocal_('KR'), since = Lib.addDays(today, -7);
     var sum = Lib.summarizeRunLog(readTable_('run_log'), since);

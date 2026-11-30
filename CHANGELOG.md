@@ -4,7 +4,8 @@
 
 | 날짜 | 버전 | 파일·함수 | 바꾼 내용 | 이유 | 확인 결과 |
 | --- | --- | --- | --- | --- | --- |
-| 2026-11-30 | v0.7.5 | Code.gs(scores_history·weeklyHeartbeat), Fund.gs(snapshotScoresKR_·메뉴), fund.test.js | 한국 scores 월 1회 스냅숏을 scores_history 탭(25열)에 자동 누적(같은 달 중복 방지, 수동 갱신 메뉴 추가) | 한국 점수는 덮어써져 과거가 남지 않으므로 3·6·12개월 전진 검증 이력 확보 | 로컬 시험 통과(JS 25·50·49, 한·미 일치 20 · Actions 확인 대기) |
+| 2026-11-30 | v0.7.6 | Fund.gs(computeScoresKR_), sec_scores.py(main), Code.gs(VERSION·설명), shared/parity_cases.json, parity 시험 | 섹터 ROE 기준을 평균(mean) → 중앙값(median)으로 한·미 동시 통일 및 극단값 parity 사례 추가 | 일부 초고ROE 극단값이 섹터 평균을 끌어올려 정상 기업이 저평가되는 왜곡 제거(PER·PBR 중앙값과 일관성) | 시험 통과(JS 25·50·49, Py 20, 한·미 일치 31) |
+| 2026-11-30 | v0.7.5 | Code.gs(scores_history·weeklyHeartbeat), Fund.gs(snapshotScoresKR_·메뉴), fund.test.js | 한국 scores 월 1회 스냅숏을 scores_history 탭(25열)에 자동 누적(같은 달 중복 방지, 수동 갱신 메뉴 추가) | 한국 점수는 덮어써져 과거가 남지 않으므로 3·6·12개월 전진 검증 이력 확보 | 시험 통과(JS 25·50·49, 한·미 일치 20) |
 | 2026-11-30 | v0.7.4 | Fund.gs(FLib.fillNA, computeScoresKR_), sec_scores.py(fill_na), Code.gs(scores 헤더) | 모르는 조건(N/A)을 동종 중앙값(업종→대분류→전체)으로 채워 순위용 total 계산. total_known·total_max·na_filled·s_* 17열 추가 | 0점 처리 시 상위 100곳 중 98곳이 자료 완비 회사(모집단 62%)로 쏠림. 평균×10은 반대로 낙관 쏠림 | 시험 통과(JS 24·49·49, Py 20, 한·미 일치 20) |
 | 2026-11-30 | v0.7.4 | 대시보드(claude.ai) sw-data.js·sw-draw-a.js·index.html | 10점 척도 표시(소수 1자리, 7점 강조, 최소 총점 0~10) | 점수 척도 변경 | 화면 시험 오류 없음 |
 | 2026-11-30 | v0.7.4 | dashboard/stockwatch_dashboard_v7.html | 하프 켈리 → 내 규칙 점검(목표 비중·승률 삭제, 사용자 한도 대비만) | 목표 비중 미제공 원칙 | 화면 시험 오류 없음 |

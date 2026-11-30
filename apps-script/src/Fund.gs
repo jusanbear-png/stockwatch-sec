@@ -1,5 +1,6 @@
 /**
- * 종목 감시 프로그램 4단계 — 재무 수집·점수 (v0.7.3, 설계서 v1.3 "종목 표·필터·점수")
+ * 종목 감시 프로그램 4단계 — 재무 수집·점수 (v0.7.5, 설계서 v1.3 "종목 표·필터·점수")
+ * v0.7.5: 한국 scores 월 1회 스냅숏 보존(snapshotScoresKR_ → scores_history 탭, 같은 달 중복 방지·수동 덮어쓰기 지원)
  * v0.7.4: 모르는 조건(N/A)을 0점으로 두지 않고 같은 업종(→대분류→전체) 중앙값으로 채워 순위용 총점(total)을 계산. 확정 점수(total_known)·상한(total_max)·채운 조건(na_filled)·조건별 연속 점수(s_*)를 함께 기록
  * v0.7.3 (Claude 검토): 649 판정을 '세 자리 649 또는 64992'일 때만 이름 확인으로 좁힘(6491 리스·6492 카드·할부 등 다섯 자리 금융 코드는 그대로 금융업)
  * v0.7.2 자가 감사 패치: 비금융 지주회사(649) 오분류 수정(쿠쿠홀딩스·효성·오리온홀딩스·HDC 등) + status "판정 부족" 호환 통일
@@ -1015,7 +1016,68 @@ function computeScoresKR_(st) {
   }
   var nE = out.filter(function (r) { return r[5] === '순위'; }).length;
   st.scored = out.length; st.eligible = nE;
-  return '점수 ' + out.length + '개(v0.7.4 연속 10점·N/A 동종 중앙값 · 정상 ' + nE + ', 자료 부족·불가 ' + (out.length - nE) + ')';
+  try { snapshotScoresKR_(false); } catch (e) { log_('scoresSnapshot', 'ERROR', e && e.message ? e.message : e); }
+  return '점수 ' + out.length + '개(v0.7.5 연속 10점·N/A 동종 중앙값 · 정상 ' + nE + ', 자료 부족·불가 ' + (out.length - nE) + ')';
+}
+
+/** v0.7.5: 한국 scores 월 1회 스냅숏 보존(scores_history 탭). force=false면 같은 달(YYYY-MM)이 이미 있을 때 건너뛴다. */
+function snapshotScoresKR_(force, dateOverride) {
+  var scores = readTable_('scores');
+  if (!scores.length) return 'scores 탭 비어 있음 — 건너뜀';
+  var head = APP.SHEETS.scores_history;
+  var ss = ss_();
+  var sh = ss.getSheetByName('scores_history');
+  if (!sh) {
+    sh = ss.insertSheet('scores_history');
+    sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    (APP.TEXT_COLUMNS.scores_history || []).forEach(function (col) {
+      var j = head.indexOf(col);
+      if (j >= 0 && sh.getMaxRows() > 1) sh.getRange(2, j + 1, sh.getMaxRows() - 1, 1).setNumberFormat('@');
+    });
+  }
+  var snapDate = dateOverride || todayLocal_('KR');
+  var ym = String(snapDate).slice(0, 7);
+  var existing = readTable_('scores_history');
+  var hasMonth = existing.some(function (r) { return String(r.snapshot_date || '').slice(0, 7) === ym; });
+  if (hasMonth && !force) return '이번 달(' + ym + ') 스냅숏 이미 있음 — 건너뜀';
+  var rows = scores.map(function (r) {
+    return head.map(function (h) {
+      if (h === 'snapshot_date') return snapDate;
+      return r[h] === undefined || r[h] === null ? '' : r[h];
+    });
+  });
+  var setTextCols = function (startRow, nRows) {
+    if (!nRows) return;
+    (APP.TEXT_COLUMNS.scores_history || []).forEach(function (col) {
+      var j = head.indexOf(col);
+      if (j >= 0) sh.getRange(startRow, j + 1, nRows, 1).setNumberFormat('@');
+    });
+  };
+  if (hasMonth && force) {
+    var kept = existing
+      .filter(function (r) { return String(r.snapshot_date || '').slice(0, 7) !== ym; })
+      .map(function (r) { return head.map(function (h) { return r[h] === undefined || r[h] === null ? '' : r[h]; }); });
+    var all = kept.concat(rows);
+    if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, head.length).clearContent();
+    setTextCols(2, all.length);
+    if (all.length) sh.getRange(2, 1, all.length, head.length).setValues(all);
+    var msgR = '스냅숏 갱신 ' + snapDate + ' (' + rows.length + '행, 누적 ' + all.length + '행)';
+    log_('scoresSnapshot', 'OK', msgR);
+    return msgR;
+  }
+  var startRow = Math.max(2, sh.getLastRow() + 1);
+  setTextCols(startRow, rows.length);
+  sh.getRange(startRow, 1, rows.length, head.length).setValues(rows);
+  var msg = '스냅숏 저장 ' + snapDate + ' (' + rows.length + '행, 누적 ' + (existing.length + rows.length) + '행)';
+  log_('scoresSnapshot', 'OK', msg);
+  return msg;
+}
+
+/** 메뉴: 한국 scores 스냅숏 지금 저장·갱신(scores_history 탭) */
+function snapshotScoresKRMenu() {
+  var res = runJob_('scoresSnapshot', function () { return snapshotScoresKR_(true); });
+  SpreadsheetApp.getUi().alert(res);
 }
 
 /** 메뉴: 수집한 재무로 점수만 다시 계산(설정 문턱을 바꿨을 때) */

@@ -1,4 +1,3 @@
-```text
 /**
  * 종목 감시 프로그램 — 웹 앱 백엔드 (v0.8.2 최종 통합)
  *
@@ -526,4 +525,3 @@ function startFundKRFromWeb() {
   startFundKR();
   return { ok: true, message: '한국 재무 백그라운드 수집을 예약했어요. 끝나면 메일로 알려 드립니다.' };
 }
-```

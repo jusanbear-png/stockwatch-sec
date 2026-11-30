@@ -26,12 +26,12 @@ SEC 종목 7 · Nasdaq Trader 6 · 유동 시가 있는 회사 4
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 fatal: not a git repository (or any of the parent directories): .git
 수집 3 · 범위 밖으로 뺀 회사 0
-/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:866: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:865: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
   status = {'state': 'done', 'scoring_ver': SCORING_VER, 'finished_at': dt.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'), 'diag': diag, 'as_of': today, 'scored': len(out), 'ranked': n_rank, 'excluded': sum(1 for u in uni_rows if u[8] == 'Y'),
-/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:868: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/status.json' mode='w' encoding='utf-8'>
+/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:867: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/status.json' mode='w' encoding='utf-8'>
   json.dump(status, open('out/status.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-끝 {"state": "done", "scoring_ver": "v0.7.4", "finished_at": "2026-11-29T22:26:48Z", "diag": {"GOOG": {"fys": ["2025-12-31", "2024-12-31", "2023-12-31", "2022-12-31", "2021-12-31", "2020-12-31", "2019-12-31", "2018-12-31", "2017-12-31", "2016-12-31"], "per_h": [1.1, 1.1, 1.2], "pbr_h": [0.13, 0.14, 0.15], "shares_n": 11, "px_months": 30}}, "as_of": "2026-11-29", "scored": 3, "ranked": 2, "excluded": 2, "with_price": 3, "seconds": 0}
+끝 {"state": "done", "scoring_ver": "v0.7.6", "finished_at": "2026-11-30T05:41:28Z", "diag": {"GOOG": {"fys": ["2025-12-31", "2024-12-31", "2023-12-31", "2022-12-31", "2021-12-31", "2020-12-31", "2019-12-31", "2018-12-31", "2017-12-31", "2016-12-31"], "per_h": [1.1, 1.1, 1.2], "pbr_h": [0.13, 0.14, 0.15], "shares_n": 11, "px_months": 30}}, "as_of": "2026-11-30", "scored": 3, "ranked": 2, "excluded": 2, "with_price": 3, "seconds": 0}
 /home/runner/work/stockwatch-sec/stockwatch-sec/tests/test_main.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/us_scores.csv' mode='r' encoding='utf-8'>
   rows = list(csv.DictReader(open('out/us_scores.csv', encoding='utf-8')))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
@@ -42,8 +42,12 @@ ResourceWarning: Enable tracemalloc to get the object allocation traceback
   st = json.load(open('out/status.json', encoding='utf-8'))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
+test_cases (test_parity.Parity.test_cases) ... /home/runner/work/stockwatch-sec/stockwatch-sec/tests/test_parity.py:8: ResourceWarning: unclosed file <_io.TextIOWrapper name='/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../shared/parity_cases.json' mode='r' encoding='utf-8'>
+  P = json.load(open(os.path.join(os.path.dirname(__file__), '..', 'shared', 'parity_cases.json'), encoding='utf-8'))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
 
 ----------------------------------------------------------------------
-Ran 19 tests in 0.062s
+Ran 20 tests in 0.021s
 
 OK

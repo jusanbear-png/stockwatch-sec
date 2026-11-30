@@ -1,5 +1,5 @@
 /**
- * 종목 감시 프로그램 (v0.7.6) — 설계서 v1.3
+ * 종목 감시 프로그램 (v0.8.0) — 설계서 v1.3
  *
  * 1단계 범위
  *   - 시트 구조 만들기(setup), API 키 저장
@@ -13,6 +13,7 @@
  *   - 가치형 기준값은 Claude가 계산해 valuation 탭에 기록(시트 프로그램은 비교만)
  *   - v0.4.0: 손절가 자동 상향(종가 − 3×ATR22, 올라갈 때만), 한국 빈 날짜 자동 채움(금융위원회 최근 14일),
  *     backfill_inbox 자동 가져오기(고가·저가 포함), 안전장치 설정 칸(비워 두면 동작 없음)
+ *   - v0.8.0: Apps Script 웹 앱(WebApp.gs·Dashboard.html 7탭 읽기 전용·새로고침·1종목 실시간 PER/PBR) + 분기 한국 재무 자동 수집(4·5·8·11월 첫 월요일)
  *   - v0.7.6: 섹터 ROE 기준을 평균 → 중앙값으로 통일(Fund·sec_scores·parity 동시 변경, 극단값 영향 제거)
  *   - v0.7.5: 한국 scores 월 1회 스냅숏 보존(scores_history 탭 — 전진 검증용, 같은 달 중복 방지·수동 갱신 메뉴)
  *   - v0.7.4: scores 탭 끝에 total_known·total_max·na_filled·조건별 연속 점수(s_*) 17열 추가(Fund v0.7.4와 짝)
@@ -33,7 +34,7 @@
 // ============================================================
 
 var APP = {
-  VERSION: '0.7.6',
+  VERSION: '0.8.0',
   TZ: { KR: 'Asia/Seoul', US: 'America/New_York' },
   SESSION: { KR: { open: '09:00', close: '15:30' }, US: { open: '09:30', close: '16:00' } },
   SHEETS: {
@@ -1304,9 +1305,24 @@ function sendDigest_(market, today, parts) {
 // 9. 주간 정상 작동 메일(X10) — 알림이 없던 주에도 "살아 있음"을 알린다
 // ============================================================
 
+/** v0.8.0: 정기보고서 마감 직후(4·5·8·11월) 첫 주간 점검 때 그 달 수집 기록이 없으면 한국 재무 수집을 자동 시작 */
+function maybeQuarterlyFundKR_() {
+  var today = todayLocal_('KR');
+  var mm = today.slice(5, 7), ym = today.slice(0, 7);
+  if (['04', '05', '08', '11'].indexOf(mm) < 0) return;
+  var done = readTable_('run_log').some(function (r) {
+    return r.job === 'fund' && r.status === 'OK' && String(r.ts || '').slice(0, 7) === ym && String(r.detail || '').indexOf('점수 ') >= 0;
+  });
+  if (!done) {
+    log_('quarterlyFund', 'OK', ym + ' 분기 한국 재무 자동 수집 시작');
+    startFundKR();
+  }
+}
+
 function weeklyHeartbeat() {
   if (typeof importUS_ === 'function') try { importUS_(); } catch (e) { log_('importUS', 'ERROR', e && e.message ? e.message : e); }   // 미국 점수는 GitHub가 월요일 07:00에 갱신
   if (typeof snapshotScoresKR_ === 'function') try { snapshotScoresKR_(false); } catch (e) { log_('scoresSnapshot', 'ERROR', e && e.message ? e.message : e); }   // v0.7.5: 월 1회 한국 scores 스냅숏
+  if (typeof startFundKR === 'function') try { maybeQuarterlyFundKR_(); } catch (e) { log_('quarterlyFund', 'ERROR', e && e.message ? e.message : e); }   // v0.8.0: 분기(4·5·8·11월) 첫 실행 자동 수집
   runJob_('weeklyHeartbeat', function () {
     var today = todayLocal_('KR'), since = Lib.addDays(today, -7);
     var sum = Lib.summarizeRunLog(readTable_('run_log'), since);

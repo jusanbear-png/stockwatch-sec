@@ -1,5 +1,6 @@
 /**
- * 종목 감시 프로그램 4단계 — 재무 수집·점수 (v0.7.5, 설계서 v1.3 "종목 표·필터·점수")
+ * 종목 감시 프로그램 4단계 — 재무 수집·점수 (v0.7.6, 설계서 v1.3 "종목 표·필터·점수")
+ * v0.7.6: 섹터 ROE 기준을 평균(mean) → 중앙값(median)으로 통일(PER·PBR과 같은 기준, 극단값 영향 제거)
  * v0.7.5: 한국 scores 월 1회 스냅숏 보존(snapshotScoresKR_ → scores_history 탭, 같은 달 중복 방지·수동 덮어쓰기 지원)
  * v0.7.4: 모르는 조건(N/A)을 0점으로 두지 않고 같은 업종(→대분류→전체) 중앙값으로 채워 순위용 총점(total)을 계산. 확정 점수(total_known)·상한(total_max)·채운 조건(na_filled)·조건별 연속 점수(s_*)를 함께 기록
  * v0.7.3 (Claude 검토): 649 판정을 '세 자리 649 또는 64992'일 때만 이름 확인으로 좁힘(6491 리스·6492 카드·할부 등 다섯 자리 금융 코드는 그대로 금융업)
@@ -946,7 +947,7 @@ function computeScoresKR_(st) {
   var rows = items.map(function (it) {
     var gKey = (it.fin ? 'F' : 'G') + it.sector;
     var g = groups[gKey] || [], mg = majorGroups[it.major] || [];
-    var secRoe = g.length >= minN ? FLib.mean(g) : (mg.length >= minN ? FLib.mean(mg) : (!it.fin && allGenRoe.length >= minN ? FLib.mean(allGenRoe) : null));
+    var secRoe = g.length >= minN ? FLib.median(g) : (mg.length >= minN ? FLib.median(mg) : (!it.fin && allGenRoe.length >= minN ? FLib.median(allGenRoe) : null));
     var sp = (secPer[gKey] || []).length >= minN ? FLib.median(secPer[gKey]) : ((majPer[it.major] || []).length >= minN ? FLib.median(majPer[it.major]) : null);
     var sb = (secPbr[gKey] || []).length >= minN ? FLib.median(secPbr[gKey]) : ((majPbr[it.major] || []).length >= minN ? FLib.median(majPbr[it.major]) : null);
     var ctx = Object.assign({}, ctxBase, { sectorRoe: secRoe, sectorPerMed: sp, sectorPbrMed: sb });
@@ -1002,7 +1003,7 @@ function computeScoresKR_(st) {
       .concat(keys.map(function (k) { return r.J[k] === undefined ? '' : r.J[k]; }))
       .concat([r2(r.m.roe), r2(r.m.per_now), r2(r.m.pbr_now), r2(r.m.per_pct), r2(r.m.pbr_pct),
         r.m.ebitda > 0 && r.m.netdebt !== null ? r2(r.m.netdebt / r.m.ebitda) : 'N/A', r2(shr), r.m.rev_ttm === null ? 'N/A' : r.m.rev_ttm, r.m.ni_ttm === null ? 'N/A' : r.m.ni_ttm,
-        r.f.fs_div, r.f.latest_report, r.u.as_of || '', r.sectorN, 'v0.7.4 점수(10점)·모르는 조건은 동종 중앙값', r.f.note || '']
+        r.f.fs_div, r.f.latest_report, r.u.as_of || '', r.sectorN, 'v0.7.6 점수(10점)·ROE·N/A 동종 중앙값', r.f.note || '']
       .concat([r.Tk.total === null ? '' : r.Tk.total, r.Tk.total === null ? '' : Math.round((r.Tk.total + ((r.fin ? 4 : 10) - r.Tk.judged)) * 10) / 10, r.filled.join(',')])
       .concat(keys.map(function (k) { return r.S[k] === undefined ? '' : r2(typeof r.S[k] === 'number' ? r.S[k] : null); })));
   });

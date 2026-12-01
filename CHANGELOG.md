@@ -4,6 +4,7 @@
 
 | 날짜 | 버전 | 파일·함수 | 바꾼 내용 | 이유 | 확인 결과 |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-01 | v0.8.4 | WebApp.gs(2단계 로딩·ATR 보강·viewport), Dashboard.html(모바일·저장표시·TNX), Code.gs(VERSION), webapp.test.js | 모바일 최적화(doGet viewport·터치 탭), 2단계 분할 로딩(getFastData ~1초 + scores 백그라운드 분리), 이력 기반 ATR22 보강, 저장 중/완료 즉시 표시, TNX 금리(%) 표기 및 원화 정수 반올림 | 실사용 모바일·속도·저장 피드백·메모 수정 시 ATR 유실 문제 일괄 해결 | 시험 통과(JS 25·50·49·31·7, Py 20) |
 | 2026-11-30 | v0.8.2 | Code.gs(qual 탭), WebApp.gs, Dashboard.html, webapp.test.js | 웹 앱 최종 통합: 현금·안전장치·보유(수량·평단가·메모, 손절가 보호)·★관심·관심이유 시트 저장 + 종목 상세 DART공시·주요경제지뉴스·커뮤니티링크 지연 로딩·내재가치 밴드·qual 정성 분석 저장 | 시안 v7의 모든 실사용 기능을 내 구글 계정 전용 웹 앱으로 완성 | 시험 통과(JS 25·50·49·31·6, Py 20) |
 | 2026-11-30 | v0.8.0 | WebApp.gs, Dashboard.html, Code.gs(분기 자동 수집), webapp.test.js | Apps Script 웹 앱(읽기 전용 7탭·상단 새로고침·1종목 실시간 PER/PBR 새로고침·채움 n개 배지) 추가 및 4·5·8·11월 한국 재무 자동 수집 연동 | Claude 아티팩트에서 독립해 내 구글 계정 전용 웹 앱으로 직접 실행·조회 | 시험 통과(JS 25·50·49·31·4, Py 20) |
 | 2026-11-30 | v0.7.6 | Fund.gs(computeScoresKR_), sec_scores.py(main), Code.gs(VERSION·설명), shared/parity_cases.json, parity 시험 | 섹터 ROE 기준을 평균(mean) → 중앙값(median)으로 한·미 동시 통일 및 극단값 parity 사례 추가 | 일부 초고ROE 극단값이 섹터 평균을 끌어올려 정상 기업이 저평가되는 왜곡 제거(PER·PBR 중앙값과 일관성) | 시험 통과(JS 25·50·49, Py 20, 한·미 일치 31) |

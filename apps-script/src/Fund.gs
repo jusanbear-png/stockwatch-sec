@@ -1,5 +1,6 @@
 /**
- * 종목 감시 프로그램 4단계 — 재무 수집·점수 (v0.7.6, 설계서 v1.3 "종목 표·필터·점수")
+ * 종목 감시 프로그램 4단계 — 재무 수집·점수 (v0.8.5, 설계서 v1.3 "종목 표·필터·점수")
+ * v0.8.5: 매일 한국 장 마감 뒤 최신 시가총액만 반영해 점수를 15초 내 재계산하는 refreshKrMcapAndRescore_() 추가(점수식 변경 없음)
  * v0.7.6: 섹터 ROE 기준을 평균(mean) → 중앙값(median)으로 통일(PER·PBR과 같은 기준, 극단값 영향 제거)
  * v0.7.5: 한국 scores 월 1회 스냅숏 보존(snapshotScoresKR_ → scores_history 탭, 같은 달 중복 방지·수동 덮어쓰기 지원)
  * v0.7.4: 모르는 조건(N/A)을 0점으로 두지 않고 같은 업종(→대분류→전체) 중앙값으로 채워 순위용 총점(total)을 계산. 확정 점수(total_known)·상한(total_max)·채운 조건(na_filled)·조건별 연속 점수(s_*)를 함께 기록
@@ -1079,6 +1080,43 @@ function snapshotScoresKR_(force, dateOverride) {
 function snapshotScoresKRMenu() {
   var res = runJob_('scoresSnapshot', function () { return snapshotScoresKR_(true); });
   SpreadsheetApp.getUi().alert(res);
+}
+
+
+/** v0.8.5: 매일 한국 장 마감 뒤 최신 시가총액만 갱신해 400종목 PER·PBR·점수를 자동 재계산(~15초) */
+function refreshKrMcapAndRescore_() {
+  var uRows = readTable_('universe');
+  if (!uRows.length) return 'universe 비어 있음 — 건너뜀';
+  var got = fscLatestOnOrBefore_(todayLocal_('KR'), 7);
+  if (!got || !got.items || !got.items.length) return '금융위원회 최신 시총 없음 — 건너뜀';
+  var mcapByCode = {}, mcapAll = mcapByBase_(got.items);
+  got.items.forEach(function (it) {
+    var code = Lib.normCode('KR', it.srtnCd);
+    var mc = FLib.num(it.mrktTotAmt);
+    if (code && mc !== null && mc > 0) mcapByCode[code] = mc;
+  });
+  var sh = sheet_('universe'), head = APP.SHEETS.universe;
+  var updated = 0;
+  var out = uRows.map(function (r) {
+    var code = Lib.normCode('KR', r.code);
+    var base = FLib.baseCode(code);
+    var mc = mcapByCode[code], mca = mcapAll[base] || mc;
+    if (mc) { r.mcap = mc; r.mcap_all = mca; r.as_of = got.date; updated++; }
+    return head.map(function (h) { return r[h] === undefined || r[h] === null ? '' : r[h]; });
+  });
+  if (updated > 0 && out.length) {
+    sh.getRange(2, 2, out.length, 1).setNumberFormat('@');
+    sh.getRange(2, 4, out.length, 1).setNumberFormat('@');
+    sh.getRange(2, 12, out.length, 1).setNumberFormat('@');
+    sh.getRange(2, 1, out.length, head.length).setValues(out);
+    var st = fundState_() || {};
+    st.asOf = got.date;
+    var msg = computeScoresKR_(st);
+    saveFundState_(st);
+    log_('dailyRescoreKR', 'OK', got.date + ' 시총 ' + updated + '개 갱신 · ' + msg);
+    return msg;
+  }
+  return '갱신 대상 없음';
 }
 
 /** 메뉴: 수집한 재무로 점수만 다시 계산(설정 문턱을 바꿨을 때) */

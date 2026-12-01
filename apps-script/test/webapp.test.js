@@ -37,7 +37,7 @@ const ctx = {
     getUi: () => ({ alert() {}, createMenu() { return this; }, addItem() { return this; }, addSeparator() { return this; }, addToUi() {} }) },
   HtmlService: {
     XFrameOptionsMode: { DEFAULT: 'DEFAULT' },
-    createHtmlOutputFromFile: (f) => { lastHtmlOut = { file: f, title: '', xframe: '' }; return { setTitle(x) { lastHtmlOut.title = x; return this; }, setXFrameOptionsMode(x) { lastHtmlOut.xframe = x; return this; } }; }
+    createHtmlOutputFromFile: (f) => { lastHtmlOut = { file: f, title: '', xframe: '', meta: {} }; return { setTitle(x) { lastHtmlOut.title = x; return this; }, addMetaTag(k, v) { lastHtmlOut.meta[k] = v; return this; }, setXFrameOptionsMode(x) { lastHtmlOut.xframe = x; return this; } }; }
   },
   Utilities: { formatDate: () => '2026-11-30', sleep() {} },
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
@@ -76,10 +76,11 @@ main.getSheetByName('scores').getRange(2, 1, 1, 61).setValues([[
   7.8, 8.8, 'Q2', 1, 1, 1, 'N/A', 0.9, 0.6, 1, 0.8, 0.9, 0.8, '', '', '', ''
 ]]);
 
-t('doGet: Dashboard.html과 v0.8.2 제목 반환', () => {
+t('doGet: Dashboard.html·v0.8.4 제목·모바일 viewport 메타 태그 반환', () => {
   vm.runInContext('doGet()', ctx);
   assert.strictEqual(lastHtmlOut.file, 'Dashboard');
-  assert.ok(/0\.8\.2/.test(lastHtmlOut.title), lastHtmlOut.title);
+  assert.ok(/0\.8\.4/.test(lastHtmlOut.title), lastHtmlOut.title);
+  assert.ok(/width=device-width/.test(lastHtmlOut.meta.viewport || ''), '모바일 viewport 필수');
 });
 
 t('getDashboardData: 실데이터 반환 · N/A 보존 · API 키 미노출', () => {
@@ -137,5 +138,15 @@ t('Dashboard.html 원칙 준수(하프 켈리·승률 없음, 입력 저장·채
   assert.ok(!/하프 켈리|승률/.test(html), '금지 문구 포함됨');
 });
 
+t('v0.8.4 2단계 고속 로딩(getFastData + getScoresData) 및 원화 정수 반올림', () => {
+  const fast = vm.runInContext('getFastData()', ctx);
+  assert.strictEqual(fast.holdings.length, 1);
+  assert.strictEqual(fast.scoresKR, undefined, 'getFastData는 무거운 scores를 포함하지 않음');
+  const sc = vm.runInContext('getScoresData()', ctx);
+  assert.strictEqual(sc.scoresKR.length, 1);
+  vm.runInContext('saveCashAndGuards({ cashKrw: 1332898.0000000002 })', ctx);
+  const f2 = vm.runInContext('getFastData()', ctx);
+  assert.strictEqual(Number(f2.settings.CASH_KRW), 1332898, '부동소수점 오차 없이 정수 저장');
+});
 console.log('webapp ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

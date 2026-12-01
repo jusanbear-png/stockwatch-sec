@@ -4,6 +4,7 @@
 
 | 날짜 | 버전 | 파일·함수 | 바꾼 내용 | 이유 | 확인 결과 |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-01 | v0.8.5 | Code.gs(buy_reason·dailyKR 시총재채점·⑦-2 Gemini키), Fund.gs(refreshKrMcapAndRescore_), WebApp.gs(AI정성·커뮤니티요약·뉴스fallback·CacheService), Dashboard.html(8탭 안내·히트맵·더보기·모바일카드·섹터비중·가로게이지·5규칙), webapp.test.js | 종목검색 KR/정렬/★·시장/기록 빈화면 버그 수정, 20개+더보기·분류 히트맵 복원, 가치형/추세형·buy_reason 열 분리·원/만원 토글·섹터 비중·모바일 카드, AI 정성 분석(Gemini API)·커뮤니티 접이식 요약·뉴스 fallback, 가로 게이지·5항목 규칙 점검·안내 탭·그래픽 개선 | 실사용 피드백 전수 반영 및 데이터·렌더링 안정화 | 시험 통과(JS 25·50·49·31·6, Py 20 · 실데이터 검증) |
 | 2026-12-01 | v0.8.4 | WebApp.gs(2단계 로딩·ATR 보강·viewport), Dashboard.html(모바일·저장표시·TNX), Code.gs(VERSION), webapp.test.js | 모바일 최적화(doGet viewport·터치 탭), 2단계 분할 로딩(getFastData ~1초 + scores 백그라운드 분리), 이력 기반 ATR22 보강, 저장 중/완료 즉시 표시, TNX 금리(%) 표기 및 원화 정수 반올림 | 실사용 모바일·속도·저장 피드백·메모 수정 시 ATR 유실 문제 일괄 해결 | 시험 통과(JS 25·50·49·31·7, Py 20) |
 | 2026-11-30 | v0.8.2 | Code.gs(qual 탭), WebApp.gs, Dashboard.html, webapp.test.js | 웹 앱 최종 통합: 현금·안전장치·보유(수량·평단가·메모, 손절가 보호)·★관심·관심이유 시트 저장 + 종목 상세 DART공시·주요경제지뉴스·커뮤니티링크 지연 로딩·내재가치 밴드·qual 정성 분석 저장 | 시안 v7의 모든 실사용 기능을 내 구글 계정 전용 웹 앱으로 완성 | 시험 통과(JS 25·50·49·31·6, Py 20) |
 | 2026-11-30 | v0.8.0 | WebApp.gs, Dashboard.html, Code.gs(분기 자동 수집), webapp.test.js | Apps Script 웹 앱(읽기 전용 7탭·상단 새로고침·1종목 실시간 PER/PBR 새로고침·채움 n개 배지) 추가 및 4·5·8·11월 한국 재무 자동 수집 연동 | Claude 아티팩트에서 독립해 내 구글 계정 전용 웹 앱으로 직접 실행·조회 | 시험 통과(JS 25·50·49·31·4, Py 20) |

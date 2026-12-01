@@ -1,5 +1,5 @@
 /**
- * 종목 감시 프로그램 (v0.8.4) — 설계서 v1.3
+ * 종목 감시 프로그램 (v0.8.5) — 설계서 v1.3
  *
  * 1단계 범위
  *   - 시트 구조 만들기(setup), API 키 저장
@@ -13,6 +13,7 @@
  *   - 가치형 기준값은 Claude가 계산해 valuation 탭에 기록(시트 프로그램은 비교만)
  *   - v0.4.0: 손절가 자동 상향(종가 − 3×ATR22, 올라갈 때만), 한국 빈 날짜 자동 채움(금융위원회 최근 14일),
  *     backfill_inbox 자동 가져오기(고가·저가 포함), 안전장치 설정 칸(비워 두면 동작 없음)
+ *   - v0.8.5: holdings buy_reason 열 분리(손절 상향 note와 충돌 방지), 매일 한국 장 마감 뒤 시총·점수 15초 자동 갱신, Gemini API 키 메뉴/마스킹, 웹 앱 8탭(안내 탭·그래픽·20개 더보기·AI 정성·버그 수정)
  *   - v0.8.4: 웹 앱 2단계 분할 로딩(getFastData ~1초 + scores 백그라운드 분리), 이력 기반 ATR22 보강, MKT:TNX 금리(%) 표기, 저장 상태 즉시 표시
  *   - v0.8.3: 모바일 화면 최적화(doGet viewport 메타 태그·반응형 여백·터치 탭) 및 렌더링 숫자 방어(fmtFix·try/catch)
  *   - v0.8.2: 웹 앱 최종 통합(v0.8.1 현금·안전장치·보유·★관심·관심이유 저장 + v0.8.2 종목 상세 DART공시·주요경제지뉴스·커뮤니티링크·내재가치밴드·qual 정성탭)
@@ -37,13 +38,13 @@
 // ============================================================
 
 var APP = {
-  VERSION: '0.8.4',
+  VERSION: '0.8.5',
   TZ: { KR: 'Asia/Seoul', US: 'America/New_York' },
   SESSION: { KR: { open: '09:00', close: '15:30' }, US: { open: '09:30', close: '16:00' } },
   SHEETS: {
     settings: ['key', 'value', '설명'],
     watchlist: ['market', 'exchange', 'code', 'name', 'added_date', 'reason', 'status', 'removed_date', 'removed_reason', 'ath_manual', 'ath_source'],
-    holdings: ['market', 'exchange', 'code', 'name', 'buy_date', 'buy_price', 'qty', 'stop_price', 'stop_method', 'status', 'sell_date', 'sell_price', 'note'],
+    holdings: ['market', 'exchange', 'code', 'name', 'buy_date', 'buy_price', 'qty', 'stop_price', 'stop_method', 'status', 'sell_date', 'sell_price', 'note', 'buy_reason'],
     rule_state: ['key', 'state', 'entry_now', 'ever_alerted', 'off_count', 'last_entry_alert', 'stop_alert_date', 'last_eval', 'detail', 'stop_at_breach'],
     valuation: ['market', 'code', 'name', 'base_value', 'currency', 'as_of', 'method', 'note', 'low_value', 'high_value'],
     alerts_log: ['ts', 'market', 'code', 'type', 'message', 'commentary_status', 'commentary'],
@@ -577,7 +578,7 @@ var Lib = (function () {
   }
 
   /** 주소에 들어간 API 키 값을 가린다(로그·오류 메시지·메일 공통, G18). */
-  function maskKeys(x) { return String(x === null || x === undefined ? '' : x).replace(/(crtfc_key|serviceKey)=[^&\s"']+/gi, '$1=***'); }
+  function maskKeys(x) { return String(x === null || x === undefined ? '' : x).replace(/(crtfc_key|serviceKey|key)=[^&\s"']+/gi, '$1=***'); }
 
   /**
    * 분할·권리락 의심(G07): 전일 대비 하락률이 시장 한도를 넘으면 true.
@@ -779,6 +780,7 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('재무·점수')
     .addItem('⑦ DART 인증키 저장', 'saveDartKey')
     .addItem('⑦-1 SEC 연락 이메일 저장(미국 점검용, 선택)', 'saveSecEmail')
+    .addItem('⑦-2 Gemini API 키 저장(AI 정성·요약용, 선택)', 'saveGeminiKey')
     .addItem('⑧ 재무 연결 점검(T1 한국 · T2 미국)', 'checkFundConnections')
     .addItem('⑨ 한국 재무 수집·점수 시작', 'startFundKR')
     .addItem('⑩ 미국 점수 가져오기(GitHub)', 'importUSMenu')
@@ -1091,7 +1093,13 @@ function fillRecentKR_(list, histIndex) {
 // 7. 장 마감 판정
 // ============================================================
 
-function dailyKR() { return dailyRun_('KR'); }
+function dailyKR() {
+  var res = dailyRun_('KR');
+  if (typeof refreshKrMcapAndRescore_ === 'function' && String(res || '').indexOf('휴장일') < 0) {
+    try { refreshKrMcapAndRescore_(); } catch (e) { log_('dailyRescoreKR', 'ERROR', Lib.maskKeys(e && e.message ? e.message : e)); }
+  }
+  return res;
+}
 function dailyUS() { return dailyRun_('US'); }
 /** 30분 뒤 1회 재시도(v0.7). 자기 트리거를 지운 뒤 같은 판정을 다시 한다. 이미 저장된 가격·알림은 중복되지 않는다. */
 function dailyRetryKR() { removeOneShot_('dailyRetryKR'); return dailyRun_('KR'); }

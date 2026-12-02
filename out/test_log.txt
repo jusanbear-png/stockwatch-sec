@@ -1,11 +1,16 @@
+test_equity_fallback_tag (test_core.Core.test_equity_fallback_tag)
+v0.8.9h: StockholdersEquity가 없으면 총자본(비지배 포함) 태그로 이어 쓴다 ... ok
 test_exclude (test_core.Core.test_exclude) ... ok
 test_financial (test_core.Core.test_financial) ... ok
 test_fys (test_core.Core.test_fys) ... ok
 test_metrics_and_judge (test_core.Core.test_metrics_and_judge) ... ok
 test_no_price (test_core.Core.test_no_price) ... ok
 test_normalize_shares_after_split (test_core.Core.test_normalize_shares_after_split) ... ok
+test_reit_like (test_core.Core.test_reit_like) ... ok
 test_shares_fallback (test_core.Core.test_shares_fallback) ... ok
 test_shares_sum_classes (test_core.Core.test_shares_sum_classes) ... ok
+test_stale_equity_not_used (test_core.Core.test_stale_equity_not_used)
+v0.8.9h: 자기자본 태그가 옛날에 멈추면(예: 2019년) 그 값으로 ROE·PBR을 만들지 않는다 ... ok
 test_ttm (test_core.Core.test_ttm) ... ok
 test_yahoo_split_unadjust (test_core.Core.test_yahoo_split_unadjust) ... ok
 test_zero_return (test_core.Core.test_zero_return) ... ok
@@ -16,7 +21,7 @@ test_shares_merge_and_major (test_core.V073.test_shares_merge_and_major) ... ok
 test_total_and_financial (test_core.V073.test_total_and_financial) ... ok
 test_fill_na (test_core.V074.test_fill_na) ... ok
 test_head_len (test_core.V074.test_head_len) ... ok
-test_full_run_with_fake_network (test_main.Main.test_full_run_with_fake_network) ... /home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:688: ResourceWarning: unclosed file <_io.TextIOWrapper name='config.json' mode='r' encoding='utf-8'>
+test_full_run_with_fake_network (test_main.Main.test_full_run_with_fake_network) ... /home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:706: ResourceWarning: unclosed file <_io.TextIOWrapper name='config.json' mode='r' encoding='utf-8'>
   cfg = json.load(open('config.json', encoding='utf-8'))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 SEC 종목 7 · Nasdaq Trader 6 · 유동 시가 있는 회사 4
@@ -26,12 +31,12 @@ SEC 종목 7 · Nasdaq Trader 6 · 유동 시가 있는 회사 4
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 fatal: not a git repository (or any of the parent directories): .git
 수집 3 · 범위 밖으로 뺀 회사 0
-/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:865: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:886: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
   status = {'state': 'done', 'scoring_ver': SCORING_VER, 'finished_at': dt.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'), 'diag': diag, 'as_of': today, 'scored': len(out), 'ranked': n_rank, 'excluded': sum(1 for u in uni_rows if u[8] == 'Y'),
-/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:867: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/status.json' mode='w' encoding='utf-8'>
+/home/runner/work/stockwatch-sec/stockwatch-sec/tests/../sec_scores.py:888: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/status.json' mode='w' encoding='utf-8'>
   json.dump(status, open('out/status.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-끝 {"state": "done", "scoring_ver": "v0.7.6", "finished_at": "2026-11-30T05:41:28Z", "diag": {"GOOG": {"fys": ["2025-12-31", "2024-12-31", "2023-12-31", "2022-12-31", "2021-12-31", "2020-12-31", "2019-12-31", "2018-12-31", "2017-12-31", "2016-12-31"], "per_h": [1.1, 1.1, 1.2], "pbr_h": [0.13, 0.14, 0.15], "shares_n": 11, "px_months": 30}}, "as_of": "2026-11-30", "scored": 3, "ranked": 2, "excluded": 2, "with_price": 3, "seconds": 0}
+끝 {"state": "done", "scoring_ver": "v0.7.6", "finished_at": "2026-12-02T11:47:48Z", "diag": {"GOOG": {"fys": ["2025-12-31", "2024-12-31", "2023-12-31", "2022-12-31", "2021-12-31", "2020-12-31", "2019-12-31", "2018-12-31", "2017-12-31", "2016-12-31"], "per_h": [1.1, 1.1, 1.2], "pbr_h": [0.13, 0.14, 0.15], "shares_n": 11, "px_months": 30}}, "as_of": "2026-12-02", "scored": 3, "ranked": 2, "excluded": 2, "with_price": 3, "seconds": 0}
 /home/runner/work/stockwatch-sec/stockwatch-sec/tests/test_main.py:35: ResourceWarning: unclosed file <_io.TextIOWrapper name='out/us_scores.csv' mode='r' encoding='utf-8'>
   rows = list(csv.DictReader(open('out/us_scores.csv', encoding='utf-8')))
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
@@ -48,6 +53,6 @@ ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
 
 ----------------------------------------------------------------------
-Ran 20 tests in 0.021s
+Ran 23 tests in 0.038s
 
 OK

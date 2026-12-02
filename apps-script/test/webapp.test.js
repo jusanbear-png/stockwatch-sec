@@ -311,5 +311,13 @@ t('callGeminiJson_: gemini-3.8-flash 503 과부하 시 gemini-3.6-flash 자동 �
   }
 });
 
+t('v0.8.8: 외부 링크는 모두 safeUrl(https만) 통과', () => {
+  const html = fs.readFileSync(__dirname + '/../src/Dashboard.html', 'utf8');
+  const raw = html.match(/href="' \+ (?!safeUrl\()[^ ]+/g) || [];
+  assert.strictEqual(raw.length, 0, '검사 없이 넣는 href: ' + raw.join(' | '));
+  const fnSrc = html.match(/function safeUrl\(u\) \{[^\n]+\}/)[0], escSrc = html.match(/function escHtml\(s\) \{[^\n]+\}/)[0];
+  const f = new Function(escSrc + fnSrc + ' return safeUrl;')();
+  assert.strictEqual(f('javascript:alert(1)'), '#'); assert.strictEqual(f('https://a.com/?q="x"'), 'https://a.com/?q=&quot;x&quot;'); assert.strictEqual(f('http://a.com'), '#');
+});
 console.log('webapp ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

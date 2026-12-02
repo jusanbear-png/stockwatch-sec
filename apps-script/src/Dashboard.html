@@ -800,7 +800,9 @@
       if (!isNum(v)) return 'N/A';
       return mkt === 'KR' ? (v / 1e12).toFixed(2) + '조' : '$' + (v / 1e9).toFixed(1) + 'B';
     }
-    function escHtml(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+    function escHtml(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+    // v0.8.8: 외부(뉴스 RSS·공시·AI 출처·커뮤니티) 링크는 https만 허용하고 이스케이프 — javascript: 등 주입 차단
+    function safeUrl(u) { const v = String(u || '').trim(); return /^https:\/\//i.test(v) ? escHtml(v) : '#'; }
     function starSvg(filled) {
       return filled
         ? '<svg class="w-4 h-4 text-amber-400" viewBox="0 0 24 24" fill="currentColor" stroke="#d97706" stroke-width="1.5"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>'
@@ -1060,10 +1062,10 @@
     // 3. 종목 상세 탭
     function renderDetailExtras(ex) {
       document.getElementById('detail-filings').innerHTML = (ex.filings && ex.filings.length)
-        ? ex.filings.map((f) => '<li class="py-2 first:pt-0 last:pb-0 flex justify-between gap-2"><a href="' + f.url + '" target="_blank" rel="noopener" class="text-stone-800 hover:text-blue-700 underline decoration-stone-300 underline-offset-2">' + escHtml(f.title) + '</a><span class="text-stone-400 shrink-0 tnum">' + escHtml(f.date) + '</span></li>').join('')
+        ? ex.filings.map((f) => '<li class="py-2 first:pt-0 last:pb-0 flex justify-between gap-2"><a href="' + safeUrl(f.url) + '" target="_blank" rel="noopener noreferrer" class="text-stone-800 hover:text-blue-700 underline decoration-stone-300 underline-offset-2">' + escHtml(f.title) + '</a><span class="text-stone-400 shrink-0 tnum">' + escHtml(f.date) + '</span></li>').join('')
         : '<li class="py-2 text-stone-400">최근 6개월 공시 없음</li>';
       document.getElementById('detail-news').innerHTML = (ex.news && ex.news.length)
-        ? ex.news.map((n) => '<li class="py-2 first:pt-0 last:pb-0"><a href="' + n.link + '" target="_blank" rel="noopener" class="text-stone-800 hover:text-blue-700 font-medium underline decoration-stone-300 underline-offset-2">' + escHtml(n.title) + '</a><div class="text-[11px] text-stone-400 mt-0.5">' + escHtml(n.source) + ' · ' + escHtml(n.date) + '</div></li>').join('')
+        ? ex.news.map((n) => '<li class="py-2 first:pt-0 last:pb-0"><a href="' + safeUrl(n.link) + '" target="_blank" rel="noopener noreferrer" class="text-stone-800 hover:text-blue-700 font-medium underline decoration-stone-300 underline-offset-2">' + escHtml(n.title) + '</a><div class="text-[11px] text-stone-400 mt-0.5">' + escHtml(n.source) + ' · ' + escHtml(n.date) + '</div></li>').join('')
         : '<li class="py-2 text-stone-400">최근 관련 뉴스 없음</li>';
     }
 
@@ -1073,7 +1075,7 @@
         const sumLine = q.summary_line || ((q.moat_level ? '해자 ' + q.moat_level : '') + (tags.length ? '(' + tags.slice(0, 2).join('·') + ')' : '') + (q.swot_s ? ' · ' + String(q.swot_s).slice(0, 70) : ''));
         const modeTag = q.mode === 'deep' ? '<span class="px-1.5 py-0.5 rounded bg-stone-900 text-white text-[10px] font-medium ml-1.5">심층(검색+고급사고)</span>' : (q.mode === 'fast' ? '<span class="px-1.5 py-0.5 rounded bg-stone-200 text-stone-700 text-[10px] font-medium ml-1.5">빠른 분석</span>' : '');
         const srcHtml = Array.isArray(q.sources) && q.sources.length
-          ? '<div class="flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500 pt-1"><span>참고 출처:</span>' + q.sources.map((src) => '<a href="' + escHtml(src.url) + '" target="_blank" rel="noopener" class="px-2 py-0.5 rounded bg-[#faf9f7] border border-[#dfddd6] hover:bg-[#f1f0ec] text-stone-700">' + escHtml(src.title || src.url) + ' ↗</a>').join('') + '</div>'
+          ? '<div class="flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500 pt-1"><span>참고 출처:</span>' + q.sources.map((src) => '<a href="' + safeUrl(src.url) + '" target="_blank" rel="noopener noreferrer" class="px-2 py-0.5 rounded bg-[#faf9f7] border border-[#dfddd6] hover:bg-[#f1f0ec] text-stone-700">' + escHtml(src.title || src.url) + ' ↗</a>').join('') + '</div>'
           : '';
         document.getElementById('detail-qual-view').innerHTML =
           (sumLine ? '<div class="rounded-xl bg-[#faf9f7] border border-[#e5e4de] px-3.5 py-2.5 text-stone-800 leading-relaxed"><span class="font-semibold text-stone-900 mr-1.5">정성 한 줄 요약</span>' + modeTag + '<span class="block sm:inline sm:ml-1.5 text-stone-700">' + escHtml(sumLine) + '</span></div>' : '') +
@@ -1971,7 +1973,7 @@
       const showComm = (res) => {
         document.getElementById('detail-comm-summary').textContent = (res && res.summary) || '요약 없음';
         document.getElementById('detail-comm-links').innerHTML = ((res && res.communityLinks) || [])
-          .map((c) => '<a href="' + c.url + '" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-lg border border-[#dfddd6] bg-white hover:bg-[#f1f0ec] text-stone-700 font-medium">' + escHtml(c.label) + ' ↗</a>').join('');
+          .map((c) => '<a href="' + safeUrl(c.url) + '" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-lg border border-[#dfddd6] bg-white hover:bg-[#f1f0ec] text-stone-700 font-medium">' + escHtml(c.label) + ' ↗</a>').join('');
       };
       if (state.commCache[state.detailKey]) { showComm(state.commCache[state.detailKey]); return; }
       document.getElementById('detail-comm-summary').textContent = '최근 공시·뉴스·이슈 요약을 불러오는 중...';

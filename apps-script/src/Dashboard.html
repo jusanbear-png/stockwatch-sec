@@ -260,7 +260,7 @@
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
             <button type="button" id="btn-gen-qual-fast" class="px-3 py-1.5 rounded-lg border border-[#d9d7d0] bg-white hover:bg-[#f1f0ec] text-stone-800 text-xs font-medium">빠른 AI 분석</button>
-            <button type="button" id="btn-gen-qual-deep" class="px-3 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-xs font-medium">심층 AI 분석 (검색+고급사고)</button>
+            <button type="button" id="btn-gen-qual-deep" class="px-3 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-xs font-medium">심층 AI 분석</button>
           </div>
         </div>
         <div id="detail-qual-view" class="space-y-3 text-xs"></div>
@@ -740,7 +740,7 @@
       customW: [1, 1, 1, 1, 1], q:'', sort:'score',
       pickLimit: 20, krwUnit: 'won', hideAmt: true, detailKey: null, testBuyAmt: '',
       extrasCache: {}, commCache: {}, commOpen: false, techCache: {}, techOpen: false,
-      livePriceCache: {}, qualAutoTried: {}, qualAutoTimer: null,
+      livePriceCache: {}, qualAutoTried: {}, qualAutoTimer: null, qualBusy: {}, qualTick: null,
       flowMkt: 'US', secStatMkt: 'KR', flowData: null, flowLoading: false
     };
     function getActiveWeights() {
@@ -1081,7 +1081,9 @@
         // v0.8.9: 작성 출처 표시(qual.source). ai_* = 웹 앱 AI, 그 밖의 값 = 직접 작성 등 보호된 메모
         const srcKey = String(q.source || (q.mode === 'deep' ? 'ai_deep' : (q.mode === 'fast' ? 'ai_fast' : ''))).toLowerCase();
         const srcLabel = { ai_deep: 'AI 작성 · 심층', ai_fast: 'AI 작성 · 빠른 분석', manual: '직접 작성', gemini_app: 'Gemini 앱에서 붙여 넣음' }[srcKey] || (srcKey ? '직접 작성' : 'AI 작성');
-        const modeTag = '<span class="px-1.5 py-0.5 rounded ' + (srcKey.indexOf('ai_') === 0 || !srcKey ? 'bg-stone-200 text-stone-700' : 'bg-emerald-50 text-emerald-800 border border-emerald-200') + ' text-[10px] font-medium ml-1.5">' + escHtml(srcLabel) + '</span>' + (q.saved === false ? '<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-medium ml-1">시트 미저장</span>' : '');
+        const modelShort = String(q.model || '').replace(/^gemini-/, '').replace(/-flash-lite$/, ' Flash-Lite').replace(/-flash$/, ' Flash');
+        const runInfo = q.model ? '<span class="text-[10px] text-stone-400 ml-1.5">' + escHtml(modelShort) + (typeof q.elapsedSec === 'number' ? ' · ' + q.elapsedSec + '초' : '') + ' · ' + (q.usedSearch ? '검색 사용' : '검색 미사용') + (q.fellBack ? ' · 앞 모델이 바빠 대체 모델로 작성' : '') + '</span>' : '';
+        const modeTag = '<span class="px-1.5 py-0.5 rounded ' + (srcKey.indexOf('ai_') === 0 || !srcKey ? 'bg-stone-200 text-stone-700' : 'bg-emerald-50 text-emerald-800 border border-emerald-200') + ' text-[10px] font-medium ml-1.5">' + escHtml(srcLabel) + '</span>' + (q.saved === false ? '<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-medium ml-1">시트 미저장</span>' : '') + runInfo;
         const srcHtml = Array.isArray(q.sources) && q.sources.length
           ? '<div class="flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500 pt-1"><span>참고 출처:</span>' + q.sources.map((src) => '<a href="' + safeUrl(src.url) + '" target="_blank" rel="noopener noreferrer" class="px-2 py-0.5 rounded bg-[#faf9f7] border border-[#dfddd6] hover:bg-[#f1f0ec] text-stone-700">' + escHtml(src.title || src.url) + ' ↗</a>').join('') + '</div>'
           : '';
@@ -1339,7 +1341,8 @@
       const existingQual = (DATA.quals || {})[state.detailKey] || null;
       renderQualCards(existingQual);
       clearTimeout(state.qualAutoTimer);
-      if (!existingQual && DATA.hasGeminiKey && !state.qualAutoTried[state.detailKey]) {
+      syncQualUI();   // v0.8.9a: 버튼·진행 표시는 지금 보고 있는 종목 기준
+      if (!existingQual && DATA.hasGeminiKey && !state.qualAutoTried[state.detailKey] && !state.qualBusy[state.detailKey]) {
         const autoKey = state.detailKey;
         document.getElementById('detail-qual-view').innerHTML = '<div class="rounded-xl bg-[#faf9f7] border border-[#e5e4de] px-4 py-4 text-center text-stone-500">저장된 정성 분석이 없어 <strong>빠른 AI 분석</strong>을 자동으로 불러오는 중이에요...</div>';
         state.qualAutoTimer = setTimeout(() => {
@@ -1906,38 +1909,66 @@
       });
     });
 
+    // v0.8.9a: AI 정성 분석 진행 상태를 종목별로 관리(다른 종목을 열어도 버튼이 '분석 중'으로 남지 않게)
+    const QUAL_LABEL = { fast: '빠른 AI 분석', deep: '심층 AI 분석' };
+    const QUAL_EXPECT = { fast: '보통 10~30초', deep: '보통 30~70초' };   // 추정
+    function qualElapsed(b) { return Math.max(0, Math.round((Date.now() - b.t0) / 1000)); }
+    function syncQualUI() {
+      const bFast = document.getElementById('btn-gen-qual-fast'), bDeep = document.getElementById('btn-gen-qual-deep');
+      if (!bFast || !bDeep) return;
+      const b = state.qualBusy[state.detailKey];
+      bFast.disabled = !!b; bDeep.disabled = !!b;
+      bFast.textContent = (b && b.mode === 'fast') ? '빠른 AI 분석 중 · ' + qualElapsed(b) + '초' : QUAL_LABEL.fast;
+      bDeep.textContent = (b && b.mode === 'deep') ? '심층 AI 분석 중 · ' + qualElapsed(b) + '초' : QUAL_LABEL.deep;
+      const prog = document.getElementById('detail-qual-progress');
+      if (b) {
+        const html = '<div id="detail-qual-progress" class="rounded-xl bg-[#f3f6fb] border border-[#d6e0ef] px-4 py-3 text-xs text-stone-700 leading-relaxed">' +
+          '<strong>' + QUAL_LABEL[b.mode] + ' 진행 중 · ' + qualElapsed(b) + '초</strong> <span class="text-stone-500">(' + QUAL_EXPECT[b.mode] + ' · 추정)</span><br>' +
+          '<span class="text-stone-500">다른 종목이나 탭으로 가도 괜찮아요. 끝나면 시트에 저장되고 알림으로 알려 드려요.</span></div>';
+        if (prog) prog.outerHTML = html;
+        else document.getElementById('detail-qual-view').insertAdjacentHTML('afterbegin', html);
+      } else if (prog) prog.remove();
+    }
+    function startQualTick() {
+      if (state.qualTick) return;
+      state.qualTick = setInterval(() => {
+        if (!Object.keys(state.qualBusy).length) { clearInterval(state.qualTick); state.qualTick = null; }
+        if (state.tab === 'detail') syncQualUI();
+      }, 1000);
+    }
     function runQualAI(mode, isAuto) {
       const reqKey = state.detailKey;
       const s = findScore(reqKey); if (!s) return;
-      const bFast = document.getElementById('btn-gen-qual-fast');
-      const bDeep = document.getElementById('btn-gen-qual-deep');
+      if (state.qualBusy[reqKey]) { if (!isAuto) showToast('이 종목은 이미 AI 분석 중이에요'); return; }
       const isDeep = mode === 'deep';
-      bFast.disabled = true; bDeep.disabled = true;
-      (isDeep ? bDeep : bFast).textContent = isDeep ? '심층 AI 분석 중(검색+사고)...' : '빠른 AI 분석 중...';
+      state.qualBusy[reqKey] = { mode: mode, t0: Date.now() };
+      if (state.detailKey === reqKey) document.getElementById('detail-qual-view').innerHTML = '';
+      syncQualUI(); startQualTick();
+      const done = () => { delete state.qualBusy[reqKey]; if (state.detailKey === reqKey) syncQualUI(); };
       google.script.run
         .withSuccessHandler((r) => {
-          bFast.disabled = false; bDeep.disabled = false;
-          bFast.textContent = '빠른 AI 분석'; bDeep.textContent = '심층 AI 분석 (검색+고급사고)';
+          done();
+          const here = state.detailKey === reqKey;
           if (r && r.ok && r.qual) {
             if (!DATA.quals) DATA.quals = {};
             DATA.quals[reqKey] = r.qual;
-            if (state.detailKey === reqKey) renderQualCards(r.qual);
+            if (here) renderQualCards(r.qual);
             if (r.qual.saved === false) showToast('직접 작성한 메모가 있어서 시트에는 저장하지 않고 화면에만 보여 드려요');
-            else if (!isAuto) showToast(isDeep ? '✓ 심층 AI 정성 분석이 저장됐어요' : '✓ 빠른 AI 정성 분석이 저장됐어요');
-          } else if (state.detailKey === reqKey) {
+            else if (!here) showToast('✓ ' + s.name + ' ' + QUAL_LABEL[mode] + '이 저장됐어요 · 종목 상세에서 볼 수 있어요');
+            else if (!isAuto) showToast('✓ ' + QUAL_LABEL[mode] + '이 저장됐어요');
+          } else {
             const em = (r && r.message) || 'AI 분석 생성 실패';
-            document.getElementById('detail-qual-view').innerHTML = '<div class="rounded-xl bg-[#fef5f5] border border-[#f5c2c2] px-4 py-3 text-xs text-[#8a1f1f] leading-relaxed"><strong>⚠ AI 정성 분석 호출 실패:</strong> ' + escHtml(em) + '<br><span class="text-stone-600">시트 메뉴 「종목 감시 → ⑦-2 Gemini API 키 저장」과 「⑦-3 Gemini 연결 테스트」로 키 상태를 확인해 주세요.</span></div>';
-            if (!isAuto) showToast(em);
+            if (here) document.getElementById('detail-qual-view').innerHTML = '<div class="rounded-xl bg-[#fef5f5] border border-[#f5c2c2] px-4 py-3 text-xs text-[#8a1f1f] leading-relaxed"><strong>⚠ AI 정성 분석 실패:</strong> ' + escHtml(em) + '</div>';
+            if (!isAuto || !here) showToast(s.name + ' AI 분석 실패: ' + em);
           }
         })
         .withFailureHandler((e) => {
-          bFast.disabled = false; bDeep.disabled = false;
-          bFast.textContent = '빠른 AI 분석'; bDeep.textContent = '심층 AI 분석 (검색+고급사고)';
+          done();
           const em = (e && e.message ? e.message : String(e));
           if (state.detailKey === reqKey) {
             document.getElementById('detail-qual-view').innerHTML = '<div class="rounded-xl bg-[#fef5f5] border border-[#f5c2c2] px-4 py-3 text-xs text-[#8a1f1f]"><strong>⚠ AI 호출 오류:</strong> ' + escHtml(em) + '</div>';
           }
-          if (!isAuto) showToast('AI 호출 오류: ' + em);
+          if (!isAuto) showToast(s.name + ' AI 호출 오류: ' + em);
         })
         .generateQualAI(s.market, s.code, s.name, mode);
     }

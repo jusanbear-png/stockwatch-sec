@@ -849,11 +849,14 @@ function callGeminiJson_(prompt, asJson, opts) {
   var key = String(props_().getProperty('GEMINI_API_KEY') || '').trim();
   if (!key) return { ok: false, needKey: true, message: '시트 메뉴 「종목 감시 → ⑦-2 Gemini API 키 저장」에 키를 먼저 등록해 주세요.' };
   var deep = Boolean(opts.deep);
-  var useSearch = Boolean(opts.useSearch);
+  // v0.8.9a: 무료 등급은 Gemini 3 계열의 Google 검색 연결을 지원하지 않아(공식 가격표 'Not available') 매번 실패만 하고 시간·한도를 썼다.
+  //          유료 전환 뒤 스크립트 속성 GEMINI_SEARCH=TRUE로 켤 때만 검색을 시도한다.
+  var useSearch = Boolean(opts.useSearch) && String(props_().getProperty('GEMINI_SEARCH') || '').toUpperCase() === 'TRUE';
+  var t0 = Date.now(), BUDGET_MS = 45000;   // 이 시간을 넘기면 남은 무거운 모델을 건너뛰고 마지막(가벼운) 모델로 간다
+  var label = String(opts.label || (deep ? 'qual_deep' : 'ai'));
   var attempts = deep
     ? [
         { model: 'gemini-3.8-flash', think: 'HIGH', search: useSearch },
-        { model: 'gemini-3.8-flash', think: 'HIGH', search: false },
         { model: 'gemini-3.6-flash', think: 'HIGH', search: false },
         { model: 'gemini-3.5-flash-lite', think: null, search: false }
       ]
@@ -865,6 +868,7 @@ function callGeminiJson_(prompt, asJson, opts) {
 
   var lastErr = '알 수 없는 오류';
   for (var i = 0; i < attempts.length; i++) {
+    if (i > 0 && i < attempts.length - 1 && Date.now() - t0 > BUDGET_MS) continue;   // 시간 상한: 바로 마지막 모델로
     var at = attempts[i];
     var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + at.model + ':generateContent';
     var genCfg = {};
@@ -891,6 +895,7 @@ function callGeminiJson_(prompt, asJson, opts) {
         } catch (e2) {}
         lastErr = 'Gemini API 오류(' + code + ', ' + at.model + '): ' + Lib.maskKeys(detail || '키·할당량을 확인해 주세요.');
         if (i + 1 < attempts.length && (code === 400 || code === 404 || code === 429 || code >= 500 || (at.search && code === 403))) continue;
+        aiLog_(label, 'AI_FAIL', lastErr);
         return { ok: false, message: lastErr };
       }
       var parsed = JSON.parse(txt);
@@ -911,12 +916,20 @@ function callGeminiJson_(prompt, asJson, opts) {
           }
         });
       } catch (e3) {}
-      return { ok: true, text: out, model: at.model, usedSearch: at.search, sources: sources };
+      var sec = Math.round((Date.now() - t0) / 1000);
+      aiLog_(label, 'OK', at.model + ' · ' + sec + '초' + (i > 0 ? ' · 대체 모델' : '') + (at.search ? ' · 검색' : ''));
+      return { ok: true, text: out, model: at.model, usedSearch: at.search, sources: sources, elapsedSec: sec, fellBack: i > 0 };
     } catch (e) {
       lastErr = 'AI 호출 실패: ' + Lib.maskKeys(e && e.message ? e.message : e);
     }
   }
+  aiLog_(label, 'AI_FAIL', Math.round((Date.now() - t0) / 1000) + '초 · ' + lastErr);
   return { ok: false, message: lastErr };
+}
+
+/** v0.8.9a: AI 호출 기록. 상태 OK / AI_FAIL(주간 보고의 '실패'에 섞이지 않게 ERROR를 쓰지 않음). 키는 log_ 안에서 가려진다. */
+function aiLog_(label, status, detail) {
+  try { if (typeof log_ === 'function') log_('gemini_' + label, status, String(detail || '').slice(0, 300)); } catch (e) {}
 }
 
 /** v0.8.7: 2단 AI 정성 분석(mode='fast' 빠른 분석 / mode='deep' 심층+실시간 검색+B11 3분법·A4·R4) → qual 탭 자동 저장 */
@@ -952,7 +965,7 @@ function generateQualAI(market, code, name, mode) {
     '', ctxLines
   ].join('\n');
 
-  var res = callGeminiJson_(prompt, true, { deep: isDeep, useSearch: isDeep });
+  var res = callGeminiJson_(prompt, true, { deep: isDeep, useSearch: isDeep, label: isDeep ? 'qual_deep' : 'qual_fast' });
   if (!res.ok) return res;
   var q;
   try {
@@ -975,6 +988,8 @@ function generateQualAI(market, code, name, mode) {
   q.mode = isDeep ? 'deep' : 'fast';
   q.model = res.model || '';
   q.usedSearch = Boolean(res.usedSearch);
+  q.elapsedSec = typeof res.elapsedSec === 'number' ? res.elapsedSec : null;
+  q.fellBack = Boolean(res.fellBack);
   q.sources = res.sources || [];
   return { ok: true, qual: q };
 }
@@ -1002,7 +1017,7 @@ function getCommunitySummary(market, code, name) {
     '[공시]\n' + (filTxt || '없음'),
     '[뉴스]\n' + (newsTxt || '없음')
   ].join('\n\n');
-  var res = callGeminiJson_(prompt, false, { deep: false, useSearch: false });
+  var res = callGeminiJson_(prompt, false, { deep: false, useSearch: false, label: 'community' });
   return {
     ok: true, hasAI: res.ok,
     summary: res.ok ? res.text : res.message,
@@ -1373,6 +1388,6 @@ function getMarketBriefingAI() {
     '[미국 GICS 섹터 ETF] ' + (fmtFlow(flow.us) || '없음'),
     '[한국 섹터 ETF] ' + (fmtFlow(flow.kr) || '없음')
   ].join('\n\n');
-  var res = callGeminiJson_(prompt, false, { deep: false, useSearch: false });
+  var res = callGeminiJson_(prompt, false, { deep: false, useSearch: false, label: 'briefing' });
   return { ok: res.ok, summary: res.ok ? res.text : res.message };
 }

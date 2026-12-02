@@ -233,11 +233,20 @@ t('v0.8.7 2단 AI 정성 분석(fast LOW / deep HIGH + google_search · x-goog-a
   assert.ok(/gemini-3\.8-flash/.test(lastGeminiUrl), 'gemini-3.8-flash 우선 호출: ' + lastGeminiUrl);
   assert.strictEqual(lastGeminiBody.generationConfig.thinkingConfig.thinkingLevel, 'LOW');
 
+  // v0.8.9a: 무료 등급은 검색 연결 미지원 → 기본은 검색 없이, 스크립트 속성 GEMINI_SEARCH=TRUE일 때만 검색 시도(기대값 변경 사유: CHANGELOG)
+  const aiDeep0 = vm.runInContext("generateQualAI('KR', '005930', '예시전자', 'deep')", ctx);
+  assert.strictEqual(aiDeep0.ok, true);
+  assert.strictEqual(lastGeminiBody.generationConfig.thinkingConfig.thinkingLevel, 'HIGH');
+  assert.ok(!lastGeminiBody.tools, '무료 등급 기본값: 검색 도구 안 붙임');
+  assert.strictEqual(aiDeep0.qual.usedSearch, false);
+  props.GEMINI_SEARCH = 'TRUE';
   const aiDeep = vm.runInContext("generateQualAI('KR', '005930', '예시전자', 'deep')", ctx);
+  delete props.GEMINI_SEARCH;
   assert.strictEqual(aiDeep.ok, true);
   assert.strictEqual(aiDeep.qual.mode, 'deep');
   assert.strictEqual(lastGeminiBody.generationConfig.thinkingConfig.thinkingLevel, 'HIGH');
-  assert.ok(Array.isArray(lastGeminiBody.tools) && lastGeminiBody.tools[0].google_search, '심층 모드 Google Search grounding');
+  assert.ok(Array.isArray(lastGeminiBody.tools) && lastGeminiBody.tools[0].google_search, 'GEMINI_SEARCH=TRUE면 Google Search grounding');
+  assert.strictEqual(typeof aiDeep.qual.elapsedSec, 'number'); assert.strictEqual(aiDeep.qual.fellBack, false);
   assert.ok(aiDeep.qual.summary_line && aiDeep.qual.sources && aiDeep.qual.sources.length >= 1);
   assert.ok(!/SECRET_GEMINI_777/.test(JSON.stringify(aiDeep)));
 
@@ -372,6 +381,39 @@ t('v0.8.9: 분기 수집 시작은 화면(getUi) 없이 동작', () => {
     const st = vm.runInContext('fundState_()', ctx);
     assert.strictEqual(st.stage, 'universe'); assert.strictEqual(st.auto, true);
   } finally { ctx.SpreadsheetApp.getUi = origUi; }
+});
+
+t('v0.8.9a: AI 호출 기록 — 성공 OK·실패 AI_FAIL(주간 보고 실패 수에 안 섞임)', () => {
+  const rl = () => main.getSheetByName('run_log').data.filter(r => /^gemini_/.test(String(r[1])));
+  assert.ok(rl().some(r => r[1] === 'gemini_qual_fast' && r[2] === 'OK'), JSON.stringify(rl().slice(-3)));
+  const origFetch = ctx.UrlFetchApp.fetch;
+  ctx.UrlFetchApp.fetch = (url, opts) => /generativelanguage/.test(url) ? { getResponseCode: () => 429, getContentText: () => '{"error":{"message":"quota"}}' } : origFetch(url, opts);
+  try {
+    const r = vm.runInContext("callGeminiJson_('x', false, { deep: true, label: 't' })", ctx);
+    assert.strictEqual(r.ok, false);
+  } finally { ctx.UrlFetchApp.fetch = origFetch; }
+  assert.ok(rl().some(r => r[1] === 'gemini_t' && r[2] === 'AI_FAIL'));
+  assert.ok(!rl().some(r => /SECRET_GEMINI_777/.test(String(r[3]))), '기록에 키 없음');
+  const sum = vm.runInContext("Lib.summarizeRunLog(readTable_('run_log'), '2000-01-01')", ctx);
+  assert.strictEqual(sum.total.ERROR, 0, 'AI 실패는 ERROR로 세지 않음');
+});
+
+t('v0.8.9a: 심층 모드 대체 순서 3단(3.8 → 3.6 → Flash-Lite), 같은 모델 중복 시도 없음', () => {
+  const origFetch = ctx.UrlFetchApp.fetch; const seen = [];
+  ctx.UrlFetchApp.fetch = (url, opts) => { if (/generativelanguage/.test(url)) { seen.push(url.match(/models\/([^:]+)/)[1]); if (!/lite/.test(url)) return { getResponseCode: () => 503, getContentText: () => '{}' }; } return origFetch(url, opts); };
+  try {
+    const r = vm.runInContext("callGeminiJson_('x', true, { deep: true })", ctx);
+    assert.strictEqual(r.ok, true); assert.strictEqual(r.fellBack, true);
+    assert.deepStrictEqual(seen, ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+  } finally { ctx.UrlFetchApp.fetch = origFetch; }
+});
+
+t('v0.8.9a: AI 분석 진행 상태는 종목별(qualBusy)·다른 종목 열면 버튼 원상복구', () => {
+  const html = fs.readFileSync(__dirname + '/../src/Dashboard.html', 'utf8');
+  assert.ok(/qualBusy: \{\}/.test(html) && /function syncQualUI\(\)/.test(html), '종목별 진행 상태');
+  const rd = html.slice(html.indexOf('const existingQual'), html.indexOf('const existingQual') + 400);
+  assert.ok(/syncQualUI\(\)/.test(rd) && /!state\.qualBusy\[state\.detailKey\]/.test(rd), '상세를 그릴 때 버튼 동기화·진행 중이면 자동 분석 안 함');
+  assert.ok(!/검색\+고급사고|검색\+사고/.test(html), '무료 등급에서 사실과 다른 "검색" 표기 없음');
 });
 console.log('webapp ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

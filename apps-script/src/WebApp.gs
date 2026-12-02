@@ -63,6 +63,20 @@ function fmtTs_(v) {
   return s.slice(0, 16);
 }
 
+function fmtDate_(v) {
+  if (v === null || v === undefined || v === '') return '';
+  if (Object.prototype.toString.call(v) === '[object Date]' && isFinite(v.getTime())) {
+    try { return Utilities.formatDate(v, 'Asia/Seoul', 'yyyy-MM-dd'); } catch (e) {}
+  }
+  var s = String(v).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  var d = new Date(s);
+  if (isFinite(d.getTime())) {
+    try { return Utilities.formatDate(d, 'Asia/Seoul', 'yyyy-MM-dd'); } catch (e) {}
+  }
+  return s.slice(0, 10);
+}
+
 /** 글로벌 표준 GICS 11개 섹터 — 한국 KSIC 2자리 + 대표 종목 보정 */
 function gicsSectorKR_(ksic, code, name) {
   var c = Lib.normCode('KR', code || '');
@@ -189,7 +203,7 @@ function compactScoreRow_(r, market) {
     netdebt_ebitda: numOrNull_(r.netdebt_ebitda), shr: numOrNull_(r.shr),
     rev_ttm: numOrNull_(r.rev_ttm), ni_ttm: numOrNull_(r.ni_ttm),
     fs_div: String(r.fs_div || ''), latest_report: String(r.latest_report || ''),
-    mcap_asof: String(r.mcap_asof || ''), badge: String(r.badge || ''), note: String(r.note || '')
+    mcap_asof: fmtDate_(r.mcap_asof), badge: String(r.badge || ''), note: String(r.note || '')
   };
 }
 
@@ -353,7 +367,7 @@ function getFastData() {
     valByKey[m + ':' + c] = {
       market: m, code: c, name: String(r.name || ''),
       base_value: numOrNull_(r.base_value), low_value: numOrNull_(r.low_value), high_value: numOrNull_(r.high_value),
-      currency: String(r.currency || ''), as_of: String(r.as_of || ''), method: String(r.method || ''), note: String(r.note || '')
+      currency: String(r.currency || ''), as_of: fmtDate_(r.as_of), method: String(r.method || ''), note: String(r.note || '')
     };
   });
 
@@ -363,7 +377,7 @@ function getFastData() {
     var c = Lib.normCode(m, r.code);
     if (!m || !c) return;
     qualByKey[m + ':' + c] = {
-      updated_at: String(r.updated_at || ''), rev_mix: String(r.rev_mix || ''),
+      updated_at: fmtTs_(r.updated_at), rev_mix: String(r.rev_mix || ''),
       moat_level: String(r.moat_level || ''), moat_tags: String(r.moat_tags || ''),
       swot_s: String(r.swot_s || ''), swot_w: String(r.swot_w || ''),
       swot_o: String(r.swot_o || ''), swot_t: String(r.swot_t || ''),
@@ -854,17 +868,23 @@ function callGeminiJson_(prompt, asJson, opts) {
   var useSearch = Boolean(opts.useSearch) && String(props_().getProperty('GEMINI_SEARCH') || '').toUpperCase() === 'TRUE';
   var t0 = Date.now(), BUDGET_MS = 45000;   // 이 시간을 넘기면 남은 무거운 모델을 건너뛰고 마지막(가벼운) 모델로 간다
   var label = String(opts.label || (deep ? 'qual_deep' : 'ai'));
-  var attempts = deep
+  var attempts = opts.liteFirst
     ? [
-        { model: 'gemini-3.8-flash', think: 'HIGH', search: useSearch },
-        { model: 'gemini-3.6-flash', think: 'HIGH', search: false },
-        { model: 'gemini-3.5-flash-lite', think: null, search: false }
-      ]
-    : [
-        { model: 'gemini-3.8-flash', think: 'LOW', search: false },
+        { model: 'gemini-3.5-flash-lite', think: null, search: false },
         { model: 'gemini-3.6-flash', think: 'LOW', search: false },
-        { model: 'gemini-3.5-flash-lite', think: null, search: false }
-      ];
+        { model: 'gemini-3.8-flash', think: 'LOW', search: false }
+      ]
+    : (deep
+      ? [
+          { model: 'gemini-3.8-flash', think: 'HIGH', search: useSearch },
+          { model: 'gemini-3.6-flash', think: 'HIGH', search: false },
+          { model: 'gemini-3.5-flash-lite', think: null, search: false }
+        ]
+      : [
+          { model: 'gemini-3.8-flash', think: 'LOW', search: false },
+          { model: 'gemini-3.6-flash', think: 'LOW', search: false },
+          { model: 'gemini-3.5-flash-lite', think: null, search: false }
+        ]);
 
   var lastErr = '알 수 없는 오류';
   for (var i = 0; i < attempts.length; i++) {
@@ -1208,22 +1228,23 @@ function getStockTechnical(market, code) {
   var isHot = (rsi14 !== null && rsi14 >= 70) || (bbPctB !== null && bbPctB >= 85);
   var isCold = (rsi14 !== null && rsi14 <= 30) || (bbPctB !== null && bbPctB <= 15);
   var isVolHi = volRatio2060 !== null && volRatio2060 >= 1.3;
-  var volNote = isVolHi ? (' 변동성이 평소 대비 ' + volRatio2060 + '배로 커진 상태예요.') : '';
+  var volNote = isVolHi ? (' 최근 변동성이 평소보다 커진 상태(×' + volRatio2060 + ')예요.') : '';
+  var rsiStr = rsi14 !== null ? String(rsi14) : 'N/A';
   var oneLine = '';
   if (isUp && isHot) {
-    oneLine = '상승 추세(정배열' + (s200 ? '·200일선 위' : '') + ')지만 RSI ' + (rsi14 !== null ? rsi14 : 'N/A') + '·볼린저 상단으로 단기 과열 구간이에요.' + volNote + ' 추격보다 눌림목과 20일선 지지 여부를 먼저 확인하는 구간이에요.';
+    oneLine = '정배열' + (s200 ? '이고 200일선 위' : '') + '예요. RSI ' + rsiStr + '·볼린저 상단 부근으로 단기 과열 경향이에요.' + volNote + ' 20일선 지지 여부가 관찰 포인트예요.';
   } else if (isUp && !isCold) {
-    oneLine = '장·단기 상승 추세(정배열)에 과열 신호가 없어(RSI ' + (rsi14 !== null ? rsi14 : 'N/A') + ') 흐름이 안정적이에요.' + volNote + ' 20일선 이탈 여부와 예상 손절선' + (estStopGapPct !== null ? '(−' + estStopGapPct + '%)' : '') + '을 함께 점검하세요.';
+    oneLine = '정배열' + (s200 ? '이고 200일선 위' : '') + '이며 RSI ' + rsiStr + '로 상승 흐름이 이어지고 있어요.' + volNote + ' 20일선 유지 여부와 예상 손절선' + (estStopGapPct !== null ? '(−' + estStopGapPct + '%)' : '') + '이 관찰 포인트예요.';
   } else if (isDown && isCold) {
-    oneLine = '하락 추세(역배열) 속 단기 과매도(RSI ' + (rsi14 !== null ? rsi14 : 'N/A') + '·볼린저 하단) 구간이에요.' + volNote + ' 기술적 반등이 나오더라도 20일선 회복과 거래량 안정 확인 전에는 신중한 접근이 필요해요.';
+    oneLine = '하락 추세(역배열) 속에서 RSI ' + rsiStr + '로 단기 침체 구간이에요.' + volNote + ' 20일선 위로 올라오는지와 거래량 변화가 관찰 포인트예요.';
   } else if (isDown) {
-    oneLine = '약세 추세(역배열' + (s200 ? '·200일선 아래' : '') + ')가 이어지고 있어요.' + volNote + ' 추세 전환 신호(20일선 돌파·거래량 1.5배↑)가 나오기 전까지 방어적 관점으로 지켜보는 구간이에요.';
+    oneLine = '역배열' + (s200 ? '이고 200일선 아래' : '') + '예요.' + volNote + ' 20일선 위로 올라오는지·거래량이 평소의 1.5배를 넘는지가 관찰 포인트예요.';
   } else if (isHot) {
-    oneLine = '이평선은 혼조세지만 단기 과열(RSI ' + (rsi14 !== null ? rsi14 : 'N/A') + '·볼린저 상단) 신호가 보여요.' + volNote + ' 상단 돌파 안착 여부와 거래량 동반 여부를 확인하세요.';
+    oneLine = '이평선이 혼조세인 가운데 RSI ' + rsiStr + '·볼린저 상단 부근으로 단기 과열 경향이에요.' + volNote + ' 상단 안착과 거래량 변화가 관찰 포인트예요.';
   } else if (isCold) {
-    oneLine = '이평선이 혼조세인 가운데 단기 과매도(RSI ' + (rsi14 !== null ? rsi14 : 'N/A') + '·볼린저 하단) 구간에 들어왔어요.' + volNote + ' 하단 지지 확인과 반등 거래량 유입 여부를 점검하세요.';
+    oneLine = '이평선이 혼조세인 가운데 RSI ' + rsiStr + '·볼린저 하단 부근으로 단기 침체 구간이에요.' + volNote + ' 하단 지지와 거래량 변화가 관찰 포인트예요.';
   } else {
-    oneLine = '이평선이 혼조세인 횡보·중립 구간(RSI ' + (rsi14 !== null ? rsi14 : 'N/A') + ')이에요.' + volNote + ' 볼린저 상·하단 돌파와 거래량 유입(1.5배↑)으로 방향성이 나올 때를 기다리며 점검하세요.';
+    oneLine = '이평선이 혼조세인 횡보 구간(RSI ' + rsiStr + ')이에요.' + volNote + ' 볼린저 상·하단 이탈과 거래량 평소의 1.5배 이상 여부가 관찰 포인트예요.';
   }
 
   var win = Math.min(n, 120);
@@ -1356,38 +1377,64 @@ function getSectorFlow() {
     }).sort(function (a, b) { return (b.chg1d !== null ? b.chg1d : -999) - (a.chg1d !== null ? a.chg1d : -999); });
   };
 
+  var dayKey = nowLocal_('KR', 'yyyyMMdd');
+  var readBrief = function (mkt) {
+    try {
+      var raw = CacheService.getScriptCache().get('brief_' + mkt + '_' + dayKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  };
   var out = {
     ok: true,
     updatedAt: nowLocal_('KR', 'HH:mm'),
     benchUS: usAll[0] || {},
     benchKR: krAll[0] || {},
     us: attachRel(usAll),
-    kr: attachRel(krAll)
+    kr: attachRel(krAll),
+    briefUS: readBrief('US'),
+    briefKR: readBrief('KR')
   };
   try { CacheService.getScriptCache().put(cacheKey, JSON.stringify(out), 900); } catch (e) {}
   return out;
 }
 
-/** 1클릭 AI 시장·섹터 자금 흐름 중립 브리핑 */
-function getMarketBriefingAI() {
+/** 1클릭 시장별(US/KR) 섹터 흐름 AI 요약 (시장별 캐시 · Flash-Lite 우선) */
+function getMarketBriefingAI(market) {
+  var mkt = String(market || 'US').toUpperCase() === 'KR' ? 'KR' : 'US';
+  var dayKey = nowLocal_('KR', 'yyyyMMdd');
+  var cacheKey = 'brief_' + mkt + '_' + dayKey;
+  try {
+    var cached = CacheService.getScriptCache().get(cacheKey);
+    if (cached) {
+      var cObj = JSON.parse(cached);
+      cObj.cached = true;
+      return cObj;
+    }
+  } catch (e) {}
+
   var flow = getSectorFlow();
-  var mkt = safeTable_('dash_quotes').filter(function (r) { return String(r.key || '').indexOf('MKT:') === 0; });
-  var mktTxt = mkt.map(function (r) {
+  var mktRows = safeTable_('dash_quotes').filter(function (r) { return String(r.key || '').indexOf('MKT:') === 0; });
+  var mktTxt = mktRows.map(function (r) {
     var p = r.key === 'MKT:TNX' && numOrNull_(r.price) !== null ? (numOrNull_(r.price) / 10).toFixed(2) + '%' : String(r.price || '');
     return r.name + ': ' + p + ' (' + (r.changepct || 0) + '%)';
   }).join(', ');
   var fmtFlow = function (arr) {
     return (arr || []).filter(function (x) { return x.ok; }).map(function (x) {
-      return x.sector + '(' + x.label + '): 1일 ' + (x.chg1d > 0 ? '+' : '') + x.chg1d + '%, 5일 ' + (x.chg5d > 0 ? '+' : '') + x.chg5d + '%, 거래량 ' + (x.volRatio || 'N/A') + '배';
+      return x.sector + '(' + x.label + '): 1일 ' + (x.chg1d > 0 ? '+' : '') + x.chg1d + '%, 5일 ' + (x.chg5d > 0 ? '+' : '') + x.chg5d + '%, 거래량 평소의 ' + (x.volRatio || 'N/A') + '배';
     }).join(' | ');
   };
+  var targetLabel = mkt === 'KR' ? '한국 대표 섹터 ETF' : '미국 GICS 11개 섹터 ETF';
+  var targetRows = mkt === 'KR' ? flow.kr : flow.us;
   var prompt = [
-    '아래 거시 지표와 한·미 섹터 ETF 흐름(등락률·5일 추세·평균 대비 거래량 배수)을 보고, 현재 시장에서 자금이 유입/이탈하는 섹터 특징을 한국어 3~4줄 불릿(- )으로 객관적·중립적으로 요약해라.',
-    '원칙: 매수·매도 추천, 목표 주가, 수익률 예측은 절대 금지한다.',
+    '아래 거시 지표와 ' + targetLabel + ' 흐름(1일·5일 등락률·평소 대비 거래량 배수)을 보고, ' + (mkt === 'KR' ? '한국' : '미국') + ' 시장에서 거래가 평소보다 많거나 등락이 두드러진 섹터 특징을 한국어 해요체 3~4줄 불릿(- )으로 객관적·중립적으로 요약해라.',
+    '원칙: 매수·매도 추천, 목표 주가, 수익률 예측, 투자 조언은 절대 금지한다.',
     '[거시 지표] ' + (mktTxt || '없음'),
-    '[미국 GICS 섹터 ETF] ' + (fmtFlow(flow.us) || '없음'),
-    '[한국 섹터 ETF] ' + (fmtFlow(flow.kr) || '없음')
+    '[' + targetLabel + '] ' + (fmtFlow(targetRows) || '없음')
   ].join('\n\n');
-  var res = callGeminiJson_(prompt, false, { deep: false, useSearch: false, label: 'briefing' });
-  return { ok: res.ok, summary: res.ok ? res.text : res.message };
+  var res = callGeminiJson_(prompt, false, { deep: false, useSearch: false, liteFirst: true, label: 'briefing_' + mkt });
+  var out = { ok: res.ok, market: mkt, summary: res.ok ? res.text : res.message, model: res.model || '', updatedAt: nowLocal_('KR', 'HH:mm'), cached: false };
+  if (res.ok) {
+    try { CacheService.getScriptCache().put(cacheKey, JSON.stringify(out), 21600); } catch (e) {}
+  }
+  return out;
 }

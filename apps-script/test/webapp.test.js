@@ -449,5 +449,59 @@ t('v0.8.9b J: 화면 문구에 통일 전 옛 용어가 남아 있지 않음', (
   assert.deepStrictEqual(found, [], '옛 용어 잔존: ' + found.join(', '));
 });
 
+t('v0.8.9b D: getFastData/getScoresData 날짜 변환(GMT 문자열 없음)', () => {
+  const sc = main.getSheetByName('scores');
+  sc.getRange(2, 41, 1, 1).setValue(new Date('2026-11-26T00:00:00+09:00'));
+  const fast = vm.runInContext('getFastData()', ctx);
+  const scores = vm.runInContext('getScoresData()', ctx);
+  assert.ok(!/GMT/.test(JSON.stringify(fast)), 'getFastData에 GMT 문자열 없음');
+  assert.ok(!/GMT/.test(JSON.stringify(scores)), 'getScoresData에 GMT 문자열 없음');
+  assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(scores.scoresKR[0].mcap_asof), 'mcap_asof yyyy-MM-dd: ' + scores.scoresKR[0].mcap_asof);
+});
+
+t('v0.8.9b E: getMarketBriefingAI 시장별(US/KR) 분리·캐시 적중 시 Gemini 미호출·Flash-Lite 우선', () => {
+  Object.keys(cacheStore).forEach((k) => { if (k.indexOf('brief_') === 0) delete cacheStore[k]; });
+  const origFetch = ctx.UrlFetchApp.fetch;
+  let geminiCalls = 0;
+  ctx.UrlFetchApp.fetch = (url, opts) => {
+    if (/generativelanguage\.googleapis\.com/.test(url)) geminiCalls++;
+    return origFetch(url, opts);
+  };
+  try {
+    const bUS1 = vm.runInContext("getMarketBriefingAI('US')", ctx);
+    assert.strictEqual(bUS1.ok, true);
+    assert.strictEqual(bUS1.market, 'US');
+    assert.strictEqual(bUS1.model, 'gemini-3.5-flash-lite', 'Flash-Lite 우선 사용');
+    assert.strictEqual(geminiCalls, 1, '첫 US 호출 시 Gemini 1회 호출');
+
+    const bUS2 = vm.runInContext("getMarketBriefingAI('US')", ctx);
+    assert.strictEqual(bUS2.cached, true, '같은 시장 재호출 시 캐시 사용');
+    assert.strictEqual(geminiCalls, 1, '캐시 적중 시 Gemini 추가 호출 0회');
+
+    const bKR = vm.runInContext("getMarketBriefingAI('KR')", ctx);
+    assert.strictEqual(bKR.ok, true);
+    assert.strictEqual(bKR.market, 'KR');
+    assert.strictEqual(bKR.cached, false, '다른 시장은 별도 캐시 키');
+    assert.strictEqual(geminiCalls, 2, 'KR 첫 호출 시 Gemini 1회 추가 호출');
+  } finally {
+    ctx.UrlFetchApp.fetch = origFetch;
+  }
+});
+
+t('v0.8.9b F: 기술적 분석 oneLine 모든 분기에 행동 조언 표현 없음 + 고정 문구', () => {
+  const tech = vm.runInContext("getStockTechnical('KR', '005930')", ctx);
+  assert.ok(tech.ok && tech.oneLine);
+  const wSrc = fs.readFileSync(__dirname + '/../src/WebApp.gs', 'utf8');
+  const oneLineBlock = wSrc.slice(wSrc.indexOf('var oneLine = '), wSrc.indexOf('var win = Math.min'));
+  assert.ok(oneLineBlock.length > 100, 'oneLine 생성 블록 추출');
+  const forbid = /매수하세요|매도하세요|진입하세요|확인하세요|신중|방어적|신호|지켜보는/;
+  assert.ok(!forbid.test(oneLineBlock), 'oneLine 전체 분기에 금지 표현 없음');
+  assert.ok(!forbid.test(tech.oneLine), '실행 결과 oneLine에 금지 표현 없음: ' + tech.oneLine);
+  const html = fs.readFileSync(__dirname + '/../src/Dashboard.html', 'utf8');
+  assert.ok(html.includes('차트 지표만 봤어요. 가치는 평가하지 않았어요.'), '고정 문구 포함');
+  assert.ok(html.includes('과거 대비 낮은 편') && html.includes('낮은 편(0~30%)'), 'mkBand 라벨 정정 반영');
+  assert.ok(html.includes('섹터 흐름 AI 요약') && !html.includes('매수·매도가 몰리는지'), 'E 버튼·D 문구 반영');
+});
+
 console.log('webapp ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

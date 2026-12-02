@@ -419,5 +419,35 @@ t('v0.8.9a: AI 분석 진행 상태는 종목별(qualBusy)·다른 종목 열면
   assert.ok(/syncQualUI\(\)/.test(rd) && /!state\.qualBusy\[state\.detailKey\]/.test(rd), '상세를 그릴 때 버튼 동기화·진행 중이면 자동 분석 안 함');
   assert.ok(!/검색\+고급사고|검색\+사고/.test(html), '무료 등급에서 사실과 다른 "검색" 표기 없음');
 });
+t('v0.8.9b C·J: 모든 data-tip 키가 TIPS에 존재하고 t_* 기술적 툴팁에 면책 문구 포함', () => {
+  const html = fs.readFileSync(__dirname + '/../src/Dashboard.html', 'utf8');
+  const js = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const tipsBlock = js.match(/const TIPS = \{([\s\S]*?)\n    \};/)[1];
+  const tipKeys = new Set();
+  const reKey = /^\s*([a-zA-Z0-9_]+)\s*:/gm;
+  let m;
+  while ((m = reKey.exec(tipsBlock))) tipKeys.add(m[1]);
+  const reDataTip = /data-tip="([a-zA-Z0-9_]+)"/g;
+  const missing = [];
+  while ((m = reDataTip.exec(html))) {
+    if (!tipKeys.has(m[1])) missing.push(m[1]);
+  }
+  assert.deepStrictEqual(missing, [], 'TIPS 누락 키: ' + missing.join(', '));
+  const tipsObj = vm.runInNewContext('(' + js.match(/const TIPS = (\{[\s\S]*?\n    \});/)[1] + ')');
+  const tKeys = Object.keys(tipsObj).filter((k) => k.indexOf('t_') === 0);
+  assert.ok(tKeys.length >= 15, 't_* 기술적 툴팁 15개 이상');
+  tKeys.forEach((k) => {
+    assert.ok(tipsObj[k].includes('매매 신호가 되지는 않아요'), k + '에 면책 문구 누락');
+  });
+  assert.ok(tipsObj.c_Q2.includes('1배 이하 1점') && !tipsObj.c_Q2.includes('2배 이하'), 'c_Q2 실제 계산 일치');
+});
+
+t('v0.8.9b J: 화면 문구에 통일 전 옛 용어가 남아 있지 않음', () => {
+  const html = fs.readFileSync(__dirname + '/../src/Dashboard.html', 'utf8');
+  const forbidden = ['하락 여유', '변동폭 대비 여유', '손절가(보호)', '진입 신호', '이익의질', '사전 부검(R4)', '저평가 구간', '고평가 구간'];
+  const found = forbidden.filter((w) => html.includes(w));
+  assert.deepStrictEqual(found, [], '옛 용어 잔존: ' + found.join(', '));
+});
+
 console.log('webapp ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

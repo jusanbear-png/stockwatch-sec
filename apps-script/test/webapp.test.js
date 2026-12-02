@@ -16,8 +16,9 @@ class Sheet {
 }
 class Range {
   constructor(sh, r, c, nr, nc) { Object.assign(this, { sh, r, c, nr, nc }); }
-  setValues(v) { this.sh.ensure(this.r + v.length - 1, this.c + v[0].length - 1); v.forEach((row, i) => row.forEach((x, j) => { this.sh.data[this.r - 1 + i][this.c - 1 + j] = x; })); return this; }
+  setValues(v) { if (v.length !== this.nr || v.some(r => r.length !== this.nc)) throw new Error('데이터 크기 불일치: 범위 ' + this.nr + 'x' + this.nc + ', 값 ' + v.length + 'x' + (v[0] || []).length); this.sh.ensure(this.r + v.length - 1, this.c + v[0].length - 1); v.forEach((row, i) => row.forEach((x, j) => { this.sh.data[this.r - 1 + i][this.c - 1 + j] = x; })); return this; }
   setValue(x) { return this.setValues([[x]]); }
+  getValue() { return this.getValues()[0][0]; }
   getValues() { this.sh.ensure(this.r + this.nr - 1, this.c + this.nc - 1); return Array.from({ length: this.nr }, (_, i) => Array.from({ length: this.nc }, (_, j) => this.sh.data[this.r - 1 + i][this.c - 1 + j])); }
   clearContent() { return this; } setFontWeight() { return this; } setNumberFormat() { return this; } setDataValidation() { return this; } setNote() { return this; }
 }
@@ -184,10 +185,10 @@ main.getSheetByName('scores').getRange(2, 1, 1, 61).setValues([[
   7.8, 8.8, 'Q2', 1, 1, 1, 'N/A', 0.9, 0.6, 1, 0.8, 0.9, 0.8, '', '', '', ''
 ]]);
 
-t('doGet: Dashboard.html·v0.8.7 제목·모바일 viewport 메타 태그 반환', () => {
+t('doGet: Dashboard.html·버전 제목·모바일 viewport 메타 태그 반환', () => {
   vm.runInContext('doGet()', ctx);
   assert.strictEqual(lastHtmlOut.file, 'Dashboard');
-  assert.ok(/0\.8\.7/.test(lastHtmlOut.title), lastHtmlOut.title);
+  assert.ok(/0\.8\.9/.test(lastHtmlOut.title), lastHtmlOut.title);
   assert.ok(/width=device-width/.test(lastHtmlOut.meta.viewport || ''), '모바일 viewport 필수');
 });
 
@@ -318,6 +319,59 @@ t('v0.8.8: 외부 링크는 모두 safeUrl(https만) 통과', () => {
   const fnSrc = html.match(/function safeUrl\(u\) \{[^\n]+\}/)[0], escSrc = html.match(/function escHtml\(s\) \{[^\n]+\}/)[0];
   const f = new Function(escSrc + fnSrc + ' return safeUrl;')();
   assert.strictEqual(f('javascript:alert(1)'), '#'); assert.strictEqual(f('https://a.com/?q="x"'), 'https://a.com/?q=&quot;x&quot;'); assert.strictEqual(f('http://a.com'), '#');
+});
+
+t('v0.8.9: 관심 담기 — 새 행은 11칸·코드 앞자리 0 보존·해제/재등록 기록', () => {
+  const sh = main.getSheetByName('watchlist');
+  const r1 = vm.runInContext("toggleWatchlistItem('KR', '660', 'SK하이닉스', '', '')", ctx);
+  assert.strictEqual(r1.ok, true); assert.strictEqual(r1.watched, true);
+  const row = sh.data.find(r => r[2] === '000660');
+  assert.ok(row, '코드 6자리 보존: ' + JSON.stringify(sh.data));
+  assert.strictEqual(row.length >= 11, true);
+  assert.strictEqual(row[0], 'KR'); assert.strictEqual(row[1], 'KRX'); assert.strictEqual(row[6], 'active');
+  const r2 = vm.runInContext("toggleWatchlistItem('KR', '000660', 'SK하이닉스', '', '')", ctx);
+  assert.strictEqual(r2.watched, false);
+  assert.strictEqual(row[6], 'removed'); assert.strictEqual(row[7], '2026-12-02', '해제일 기록'); assert.ok(row[8], '해제 사유 기록');
+  const r3 = vm.runInContext("toggleWatchlistItem('KR', '000660', 'SK하이닉스', '', '')", ctx);
+  assert.strictEqual(r3.watched, true); assert.strictEqual(row[6], 'active'); assert.strictEqual(row[7], '', '재등록 시 해제일 지움');
+  assert.strictEqual(sh.data.filter(r => r[2] === '000660').length, 1, '중복 행 없음');
+});
+
+t('v0.8.9: 관심 담기 — 미국 거래소는 universe_us에서 찾고, 없으면 비움(NASDAQ 고정 금지)', () => {
+  const uu = main.insertSheet('universe_us');
+  uu.getRange(1, 1, 2, 5).setValues([['market', 'code', 'name', 'cik', 'exchange'], ['US', 'XOM', 'EXXON MOBIL', '34088', 'NYSE']]);
+  vm.runInContext("toggleWatchlistItem('US', 'XOM', 'Exxon', '', '')", ctx);
+  vm.runInContext("toggleWatchlistItem('US', 'ZZZZ', '미등록', '', '')", ctx);
+  const sh = main.getSheetByName('watchlist');
+  assert.strictEqual(sh.data.find(r => r[2] === 'XOM')[1], 'NYSE');
+  assert.strictEqual(sh.data.find(r => r[2] === 'ZZZZ')[1], '', '모르면 비워서 GOOGLEFINANCE가 티커로 찾게');
+  assert.strictEqual(vm.runInContext("Lib.gfSymbol('US', '', 'ZZZZ')", ctx), 'ZZZZ');
+});
+
+t('v0.8.9: qual 13번째 칸 source — AI 저장 표시·직접 작성 보호·예전 12칸 시트 보강', () => {
+  const q = main.getSheetByName('qual');
+  q.data[0] = q.data[0].slice(0, 12);   // 예전 12칸 머리글 흉내
+  const a = vm.runInContext("generateQualAI('KR', '000660', 'SK하이닉스', 'fast')", ctx);
+  assert.strictEqual(a.ok, true); assert.strictEqual(a.qual.saved, true);
+  assert.strictEqual(q.data[0][12], 'source', '머리글 자동 보강'); assert.deepStrictEqual(q.data[0].slice(0, 12).join(), vm.runInContext('APP.SHEETS.qual.slice(0,12).join()', ctx), '기존 12칸 위치 불변');
+  const row = q.data.find(r => r[1] === '000660');
+  assert.strictEqual(row[12], 'ai_fast');
+  row[12] = 'manual'; row[4] = '내가 쓴 매출 구성';
+  const b = vm.runInContext("generateQualAI('KR', '000660', 'SK하이닉스', 'deep')", ctx);
+  assert.strictEqual(b.ok, true); assert.strictEqual(b.qual.saved, false, '직접 작성은 덮어쓰지 않음');
+  assert.strictEqual(row[4], '내가 쓴 매출 구성'); assert.strictEqual(row[12], 'manual');
+  const fast = vm.runInContext('getFastData()', ctx);
+  assert.strictEqual(fast.quals['KR:000660'].source, 'manual');
+});
+
+t('v0.8.9: 분기 수집 시작은 화면(getUi) 없이 동작', () => {
+  const origUi = ctx.SpreadsheetApp.getUi;
+  ctx.SpreadsheetApp.getUi = () => { throw new Error('트리거에서는 getUi를 쓸 수 없어요'); };
+  try {
+    vm.runInContext('startFundKR_(true)', ctx);
+    const st = vm.runInContext('fundState_()', ctx);
+    assert.strictEqual(st.stage, 'universe'); assert.strictEqual(st.auto, true);
+  } finally { ctx.SpreadsheetApp.getUi = origUi; }
 });
 console.log('webapp ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

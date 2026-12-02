@@ -1,5 +1,5 @@
 /**
- * 종목 감시 프로그램 — 웹 앱 백엔드 (v0.8.7 최종 통합)
+ * 종목 감시 프로그램 — 웹 앱 백엔드 (v0.8.9)
  *
  * v0.8.6:
  *   - 글로벌 표준 GICS 11개 섹터 매핑(gicsSectorKR_ / gicsSectorUS_)으로 한·미 전 탭 통일
@@ -367,7 +367,7 @@ function getFastData() {
       moat_level: String(r.moat_level || ''), moat_tags: String(r.moat_tags || ''),
       swot_s: String(r.swot_s || ''), swot_w: String(r.swot_w || ''),
       swot_o: String(r.swot_o || ''), swot_t: String(r.swot_t || ''),
-      pre_mortem: String(r.pre_mortem || '')
+      pre_mortem: String(r.pre_mortem || ''), source: String(r.source || '')
     };
   });
 
@@ -600,35 +600,65 @@ function closeHoldingRow(market, code) {
   return { ok: false, message: '보유 중인 종목을 찾지 못했습니다.' };
 }
 
+/** v0.8.9: 미국 종목 거래소는 universe_us 탭에서 찾고, 없으면 비워 둔다(GOOGLEFINANCE가 티커만으로 찾음). NASDAQ 고정 금지. */
+function lookupUsExchange_(code) {
+  var c = Lib.normCode('US', code);
+  var rows = safeTable_('universe_us');
+  for (var i = 0; i < rows.length; i++) {
+    if (Lib.normCode('US', rows[i].code) === c) return String(rows[i].exchange || '').trim().toUpperCase();
+  }
+  return '';
+}
+
+/**
+ * 관심 종목 켜기/끄기. v0.8.9: 머리글 이름으로 칸 위치를 찾고, 새 행은 머리글 칸 수(11칸)에 맞춰 쓴다.
+ * 한국 코드는 앞자리 0이 지워지지 않게 쓰기 전에 텍스트 서식을 먼저 적용한다.
+ */
 function toggleWatchlistItem(market, code, name, exchange, reason) {
   var m = String(market || 'KR').toUpperCase();
   var c = Lib.normCode(m, code);
-  var sh = ensureSheetLocal_('watchlist');
-  var head = APP.SHEETS.watchlist;
-  var lastRow = sh.getLastRow();
-  if (lastRow >= 2) {
-    var vals = sh.getRange(2, 1, lastRow - 1, head.length).getValues();
-    for (var i = 0; i < vals.length; i++) {
-      var rm = String(vals[i][0] || '').toUpperCase();
-      var rc = Lib.normCode(rm, vals[i][2]);
-      if (rm === m && rc === c) {
-        var curActive = String(vals[i][6] || 'active').toLowerCase() === 'active';
-        var nextSt = curActive ? 'removed' : 'active';
-        sh.getRange(i + 2, 7).setValue(nextSt);
-        if (!curActive) {
-          sh.getRange(i + 2, 5).setValue(nowLocal_('KR', 'yyyy-MM-dd'));
-          if (reason) sh.getRange(i + 2, 6).setValue(String(reason).slice(0, 200));
+  if (!c) return { ok: false, error: '종목 코드가 비어 있어요.' };
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { ok: false, error: '다른 작업이 진행 중이에요. 잠시 뒤 다시 눌러 주세요.' };
+  try {
+    var sh = ensureSheetLocal_('watchlist');
+    var head = APP.SHEETS.watchlist;
+    var col = function (h) { return head.indexOf(h) + 1; };
+    var today = nowLocal_('KR', 'yyyy-MM-dd');
+    var lastRow = sh.getLastRow();
+    if (lastRow >= 2) {
+      var vals = sh.getRange(2, 1, lastRow - 1, head.length).getValues();
+      for (var i = 0; i < vals.length; i++) {
+        var rm = String(vals[i][col('market') - 1] || '').toUpperCase();
+        var rc = Lib.normCode(rm, vals[i][col('code') - 1]);
+        if (rm === m && rc === c) {
+          var r = i + 2;
+          var curActive = String(vals[i][col('status') - 1] || 'active').toLowerCase() === 'active';
+          if (curActive) {
+            sh.getRange(r, col('status')).setValue('removed');
+            sh.getRange(r, col('removed_date')).setValue(today);
+            sh.getRange(r, col('removed_reason')).setValue('웹 앱에서 해제');
+          } else {
+            sh.getRange(r, col('status')).setValue('active');
+            sh.getRange(r, col('added_date')).setValue(today);
+            sh.getRange(r, col('removed_date')).setValue('');
+            sh.getRange(r, col('removed_reason')).setValue('');
+            if (reason) sh.getRange(r, col('reason')).setValue(String(reason).slice(0, 200));
+          }
+          return { ok: true, watched: !curActive };
         }
-        return { ok: true, watched: !curActive };
       }
     }
+    var ex = String(exchange || '').trim().toUpperCase() || (m === 'KR' ? 'KRX' : lookupUsExchange_(c));
+    var rec = { market: m, exchange: ex, code: c, name: String(name || c), added_date: today, reason: String(reason || '').slice(0, 200), status: 'active' };
+    var row = head.map(function (h) { return rec.hasOwnProperty(h) ? rec[h] : ''; });
+    var nextRow = Math.max(2, lastRow + 1);
+    sh.getRange(nextRow, col('code')).setNumberFormat('@');
+    sh.getRange(nextRow, 1, 1, head.length).setValues([row]);
+    return { ok: true, watched: true };
+  } finally {
+    lock.releaseLock();
   }
-  var ex = exchange || (m === 'KR' ? 'KRX' : 'NASDAQ');
-  var row = [m, ex, c, String(name || c), nowLocal_('KR', 'yyyy-MM-dd'), String(reason || '').slice(0, 200), 'active'];
-  var nextRow = Math.max(2, lastRow + 1);
-  sh.getRange(nextRow, 1, 1, head.length).setValues([row]);
-  if (m === 'KR') sh.getRange(nextRow, 3).setNumberFormat('@');
-  return { ok: true, watched: true };
 }
 
 function updateWatchReason(market, code, reason) {
@@ -646,39 +676,51 @@ function updateWatchReason(market, code, reason) {
   return { ok: false };
 }
 
-function saveQualNote_(market, code, name, fields) {
+/** v0.8.9: qual.source 값. ai_fast·ai_deep(웹 앱 AI)과 빈 값(예전 AI 저장분)만 AI가 덮어쓸 수 있다. 그 밖의 값(manual·gemini_app 등)은 보호. */
+var QUAL_AI_SOURCES_ = ['', 'ai_fast', 'ai_deep'];
+function qualIsProtected_(src) { return QUAL_AI_SOURCES_.indexOf(String(src || '').trim().toLowerCase()) < 0; }
+
+/** 정성 분석 저장. 반환 {saved, updated_at, source}. 직접 작성 등 보호된 행은 덮어쓰지 않는다(saved:false). */
+function saveQualNote_(market, code, name, fields, source) {
   var m = String(market || 'KR').toUpperCase();
   var c = Lib.normCode(m, code);
   var f = fields || {};
+  var src = String(source || 'ai_fast');
   var sh = ensureSheetLocal_('qual');
   var head = APP.SHEETS.qual;
+  var srcCol = head.indexOf('source') + 1;
+  if (String(sh.getRange(1, srcCol).getValue() || '') !== 'source') sh.getRange(1, srcCol).setValue('source');   // 예전 12칸 시트 자동 보강
   var today = nowLocal_('KR', 'yyyy-MM-dd');
-  var row = [
-    m, c, String(name || c), today,
-    String(f.rev_mix || '').slice(0, 300),
-    String(f.moat_level || '').slice(0, 40),
-    String(f.moat_tags || '').slice(0, 200),
-    String(f.swot_s || '').slice(0, 300),
-    String(f.swot_w || '').slice(0, 300),
-    String(f.swot_o || '').slice(0, 300),
-    String(f.swot_t || '').slice(0, 300),
-    String(f.pre_mortem || '').slice(0, 300)
-  ];
+  var rec = {
+    market: m, code: c, name: String(name || c), updated_at: today,
+    rev_mix: String(f.rev_mix || '').slice(0, 300),
+    moat_level: String(f.moat_level || '').slice(0, 40),
+    moat_tags: String(f.moat_tags || '').slice(0, 200),
+    swot_s: String(f.swot_s || '').slice(0, 300),
+    swot_w: String(f.swot_w || '').slice(0, 300),
+    swot_o: String(f.swot_o || '').slice(0, 300),
+    swot_t: String(f.swot_t || '').slice(0, 300),
+    pre_mortem: String(f.pre_mortem || '').slice(0, 300),
+    source: src
+  };
+  var row = head.map(function (h) { return rec.hasOwnProperty(h) ? rec[h] : ''; });
   var lastRow = sh.getLastRow();
+  var target = 0;
   if (lastRow >= 2) {
-    var vals = sh.getRange(2, 1, lastRow - 1, 2).getValues();
+    var vals = sh.getRange(2, 1, lastRow - 1, head.length).getValues();
     for (var i = 0; i < vals.length; i++) {
       if (String(vals[i][0] || '').toUpperCase() === m && Lib.normCode(m, vals[i][1]) === c) {
-        sh.getRange(i + 2, 1, 1, head.length).setValues([row]);
-        if (m === 'KR') sh.getRange(i + 2, 2).setNumberFormat('@');
-        return today;
+        var cur = vals[i][srcCol - 1];
+        if (qualIsProtected_(cur) && !qualIsProtected_(src)) return { saved: false, updated_at: String(vals[i][3] || ''), source: String(cur) };
+        target = i + 2;
+        break;
       }
     }
   }
-  var nextRow = Math.max(2, lastRow + 1);
-  sh.getRange(nextRow, 1, 1, head.length).setValues([row]);
-  if (m === 'KR') sh.getRange(nextRow, 2).setNumberFormat('@');
-  return today;
+  if (!target) target = Math.max(2, lastRow + 1);
+  if (m === 'KR') sh.getRange(target, 2).setNumberFormat('@');
+  sh.getRange(target, 1, 1, head.length).setValues([row]);
+  return { saved: true, updated_at: today, source: src };
 }
 
 function refreshSingleStock(market, code) {
@@ -912,20 +954,29 @@ function generateQualAI(market, code, name, mode) {
 
   var res = callGeminiJson_(prompt, true, { deep: isDeep, useSearch: isDeep });
   if (!res.ok) return res;
+  var q;
   try {
     var raw = String(res.text || '').replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/, '').trim();
     var mObj = raw.match(/\{[\s\S]*\}/);
-    var q = JSON.parse(mObj ? mObj[0] : raw);
-    var updatedAt = saveQualNote_(m, c, nm, q);
-    q.updated_at = updatedAt;
-    q.mode = isDeep ? 'deep' : 'fast';
-    q.model = res.model || '';
-    q.usedSearch = Boolean(res.usedSearch);
-    q.sources = res.sources || [];
-    return { ok: true, qual: q };
+    q = JSON.parse(mObj ? mObj[0] : raw);
   } catch (e) {
     return { ok: false, message: 'AI JSON 파싱 실패: 다시 시도해 주세요.' };
   }
+  var sv;
+  try {
+    sv = saveQualNote_(m, c, nm, q, isDeep ? 'ai_deep' : 'ai_fast');
+  } catch (e2) {
+    return { ok: false, message: 'qual 탭 저장 실패: ' + Lib.maskKeys(String(e2 && e2.message || e2)) };   // v0.8.9: 파싱 실패와 저장 실패를 구분
+  }
+  q.updated_at = sv.saved ? sv.updated_at : nowLocal_('KR', 'yyyy-MM-dd');
+  q.saved = sv.saved;
+  q.source = sv.saved ? sv.source : (isDeep ? 'ai_deep' : 'ai_fast');
+  if (!sv.saved) q.protectedSource = sv.source;   // 직접 작성 메모가 있어 시트에는 저장하지 않음
+  q.mode = isDeep ? 'deep' : 'fast';
+  q.model = res.model || '';
+  q.usedSearch = Boolean(res.usedSearch);
+  q.sources = res.sources || [];
+  return { ok: true, qual: q };
 }
 
 /** 종목 상세 숨김 아코디언 펼칠 때만 1종목 공시·뉴스·커뮤니티 이슈 AI 요약 */

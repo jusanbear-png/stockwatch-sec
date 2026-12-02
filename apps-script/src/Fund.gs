@@ -598,14 +598,19 @@ function scheduleContinue_(ms) {
 }
 
 /** 메뉴: 한국 재무 수집·점수 시작(처음부터). 끝날 때까지 스스로 이어서 실행한다. */
+/** 메뉴 ⑨: 화면 알림을 띄우는 시작 버튼. */
 function startFundKR() {
-  var ui = SpreadsheetApp.getUi();
+  startFundKR_(false);
+  SpreadsheetApp.getUi().alert('한국 재무 수집을 예약했어요. 10초쯤 뒤에 시작해요.\n\n화면을 닫아도 돼요. 4분 30초씩 끊어서 스스로 이어 가고, 다 끝나면 메일로 알려 드려요(보통 1시간 안팎 · 추정).\n진행 상황은 메뉴 "진행 상황 보기"나 run_log 탭에서 볼 수 있어요.');
+}
+
+/** v0.8.9: 화면 없이 시작(트리거·자동 실행용). getUi()는 트리거에서 오류가 나므로 여기서 부르지 않는다. */
+function startFundKR_(auto) {
   dartKey_();
   if (!props_().getProperty('DATA_GO_KR_KEY')) throw new Error('공공데이터포털 키가 없습니다(1차 범위·연말 시가총액에 필요).');
-  saveFundState_({ market: 'KR', stage: 'universe', idx: 0, started: nowLocal_('KR', 'yyyy-MM-dd HH:mm'), runs: 0, calls: 0, errors: [] });
+  saveFundState_({ market: 'KR', stage: 'universe', idx: 0, started: nowLocal_('KR', 'yyyy-MM-dd HH:mm'), runs: 0, calls: 0, errors: [], auto: !!auto });
   scheduleContinue_(10 * 1000);
-  log_('fund', 'OK', '한국 재무 수집 예약(10초 뒤 시작)');
-  ui.alert('한국 재무 수집을 예약했어요. 10초쯤 뒤에 시작해요.\n\n화면을 닫아도 돼요. 4분 30초씩 끊어서 스스로 이어 가고, 다 끝나면 메일로 알려 드려요(보통 1시간 안팎 · 추정).\n진행 상황은 메뉴 "진행 상황 보기"나 run_log 탭에서 볼 수 있어요.');
+  log_('fund', 'OK', '한국 재무 수집 예약(10초 뒤 시작)' + (auto ? ' · 분기 자동' : ''));
 }
 
 /** 일회성 트리거가 부르는 함수 */

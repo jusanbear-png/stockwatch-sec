@@ -265,4 +265,16 @@ console.log('v0.3.2 checks passed');
 }
 const errors2 = tab('run_log').slice(1).filter(r => r[2] === 'ERROR');
 check(errors2.length === 0, 'v0.4 run_log 오류 없음: ' + JSON.stringify(errors2));
+
+// v0.8.9: 분기 재무 자동 수집 판단 — run_log ts가 날짜(Date)로 읽혀도 비교돼야 함
+{
+  ctx.__rows = [{ job: 'fund', status: 'OK', ts: new FakeDate(Date.parse('2026-11-03T01:00:00Z')), detail: '점수 400개(v0.7.5 ...)' }];
+  check(run("quarterlyFundDue_('2026-11-10', __rows, null)").due === false, '11월 완료 기록(Date) 있으면 다시 안 함');
+  check(run("quarterlyFundDue_('2026-11-10', [], null)").due === true, '11월 기록 없으면 시작');
+  check(run("quarterlyFundDue_('2026-11-10', [], { stage: 'collect' })").due === false, '수집 진행 중이면 시작 안 함');
+  check(run("quarterlyFundDue_('2026-11-10', [], { stage: 'done' })").due === true, '지난 수집이 끝난 상태면 시작');
+  check(run("quarterlyFundDue_('2026-12-01', [], null)").due === false, '12월은 분기 수집 달 아님');
+  check(run("quarterlyFundDue_('2027-02-01', __rows, null)").due === false, '2월 아님');
+  check(run("quarterlyFundDue_('2026-11-10', [{ job: 'fund', status: 'OK', ts: '2026-11-04 09:00:00', detail: '점수 3개' }], null)").due === false, '문자열 ts도 비교');
+}
 console.log('v0.4.0 checks passed (total ' + ok + ')');

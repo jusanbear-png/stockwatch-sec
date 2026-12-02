@@ -1,5 +1,5 @@
 /**
- * 종목 감시 프로그램 (v0.8.7) — 설계서 v1.3
+ * 종목 감시 프로그램 (v0.8.9) — 설계서 v1.3
  *
  * 1단계 범위
  *   - 시트 구조 만들기(setup), API 키 저장
@@ -38,7 +38,7 @@
 // ============================================================
 
 var APP = {
-  VERSION: '0.8.7',
+  VERSION: '0.8.9',
   TZ: { KR: 'Asia/Seoul', US: 'America/New_York' },
   SESSION: { KR: { open: '09:00', close: '15:30' }, US: { open: '09:30', close: '16:00' } },
   SHEETS: {
@@ -61,7 +61,7 @@ var APP = {
       'total_known', 'total_max', 'na_filled', 's_P1', 's_P2', 's_Q1', 's_Q2', 's_G1', 's_G2', 's_V1', 's_V2', 's_S1', 's_S2', 's_F1', 's_F2', 's_F3', 's_F4'],
     scores_history: ['snapshot_date', 'code', 'name', 'sector', 'type', 'status', 'total', 'total_known', 'total_max', 'na_filled', 'mcap_asof',
       's_P1', 's_P2', 's_Q1', 's_Q2', 's_G1', 's_G2', 's_V1', 's_V2', 's_S1', 's_S2', 's_F1', 's_F2', 's_F3', 's_F4'],
-    qual: ['market', 'code', 'name', 'updated_at', 'rev_mix', 'moat_level', 'moat_tags', 'swot_s', 'swot_w', 'swot_o', 'swot_t', 'pre_mortem'],
+    qual: ['market', 'code', 'name', 'updated_at', 'rev_mix', 'moat_level', 'moat_tags', 'swot_s', 'swot_w', 'swot_o', 'swot_t', 'pre_mortem', 'source'],   // v0.8.9: 13번째 칸 source(맨 끝에만 추가 · 기존 12칸 위치 불변)
     kr_yearend: ['code']
   },
   HISTORY_SHEET: 'prices_daily',
@@ -1320,17 +1320,35 @@ function sendDigest_(market, today, parts) {
 // ============================================================
 
 /** v0.8.0: 정기보고서 마감 직후(4·5·8·11월) 첫 주간 점검 때 그 달 수집 기록이 없으면 한국 재무 수집을 자동 시작 */
-function maybeQuarterlyFundKR_() {
-  var today = todayLocal_('KR');
-  var mm = today.slice(5, 7), ym = today.slice(0, 7);
-  if (['04', '05', '08', '11'].indexOf(mm) < 0) return;
-  var done = readTable_('run_log').some(function (r) {
-    return r.job === 'fund' && r.status === 'OK' && String(r.ts || '').slice(0, 7) === ym && String(r.detail || '').indexOf('점수 ') >= 0;
+/** v0.8.9: run_log의 ts가 날짜(Date)로 읽혀도 'yyyy-MM' 비교가 되게 문자열로 바꾼다. */
+function ymOf_(v) {
+  if (v instanceof Date && !isNaN(v.getTime())) return Utilities.formatDate(v, APP.TZ.KR, 'yyyy-MM');
+  var m = String(v || '').match(/^(\d{4})-(\d{2})/);
+  return m ? m[1] + '-' + m[2] : '';
+}
+
+/**
+ * v0.8.9: 분기(4·5·8·11월) 한국 재무 자동 수집 판단(순수 함수 · 시험용).
+ * 이번 달에 점수까지 끝난 기록이 있거나, 지금 수집이 진행·대기 중이면 시작하지 않는다.
+ */
+function quarterlyFundDue_(todayYmd, logRows, fundState) {
+  var mm = String(todayYmd).slice(5, 7), ym = String(todayYmd).slice(0, 7);
+  if (['04', '05', '08', '11'].indexOf(mm) < 0) return { due: false, why: '분기 수집 달 아님' };
+  var st = fundState || null;
+  if (st && ['universe', 'yearend', 'collect', 'score', 'paused'].indexOf(st.stage) >= 0) return { due: false, why: '수집 진행 중(' + st.stage + ')' };
+  var done = (logRows || []).some(function (r) {
+    return r.job === 'fund' && r.status === 'OK' && ymOf_(r.ts) === ym && String(r.detail || '').indexOf('점수 ') >= 0;
   });
-  if (!done) {
-    log_('quarterlyFund', 'OK', ym + ' 분기 한국 재무 자동 수집 시작');
-    startFundKR();
-  }
+  if (done) return { due: false, why: ym + ' 수집 완료 기록 있음' };
+  return { due: true, why: ym + ' 분기 수집 시작' };
+}
+
+function maybeQuarterlyFundKR_() {
+  var dec = quarterlyFundDue_(todayLocal_('KR'), readTable_('run_log'), typeof fundState_ === 'function' ? fundState_() : null);
+  if (!dec.due) return dec.why;
+  log_('quarterlyFund', 'OK', dec.why + ' (자동)');
+  startFundKR_(true);   // 트리거 실행: 화면 알림(getUi) 없이 시작
+  return dec.why;
 }
 
 function weeklyHeartbeat() {

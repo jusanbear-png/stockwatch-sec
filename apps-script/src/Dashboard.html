@@ -231,6 +231,8 @@
         <button type="button" class="text-xs text-stone-600 hover:text-stone-900 underline underline-offset-4 self-start sm:self-center shrink-0" data-goto="pick">← 종목 검색</button>
       </div>
 
+      <div id="detail-split3-wrap" class="hidden"></div>
+
       <div id="detail-kv" class="grid grid-cols-2 sm:grid-cols-5 gap-3"></div>
 
       <!-- 정량 분석: 상단 1줄 요약 + 5분류 가로 게이지 + 5년 가치밴드 + 조건별 근거 -->
@@ -261,6 +263,17 @@
           </div>
         </div>
         <div id="detail-qual-view" class="space-y-3 text-xs"></div>
+        <details id="qual-app-paste" class="rounded-xl border border-[#e5e4de] bg-[#faf9f7] px-3.5 py-2.5 text-xs">
+          <summary class="cursor-pointer font-medium text-stone-700 select-none">무료 Gemini 앱에서 만든 심층 분석 JSON 붙여 넣기</summary>
+          <div class="mt-3 space-y-2.5">
+            <p class="text-[11px] text-stone-500 leading-relaxed">무료 API 한도를 아끼려면 아래 버튼으로 프롬프트를 복사해 Gemini 앱에서 실행한 뒤, 결과 JSON만 붙여 넣어 시트에 저장할 수 있어요. 공개 정보만 복사돼요.</p>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" id="btn-copy-qual-prompt" class="px-2.5 py-1.5 rounded-lg border border-[#d9d7d0] bg-white hover:bg-[#f1f0ec] text-stone-800 text-xs font-medium">프롬프트 복사</button>
+              <button type="button" id="btn-save-qual-app" class="px-2.5 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-xs font-medium">JSON 시트에 저장</button>
+            </div>
+            <textarea id="inp-qual-app-json" rows="4" placeholder='{"rev_mix":"...","moat_level":"보통","moat_tags":"...","swot_s":"...","swot_w":"...","swot_o":"...","swot_t":"...","pre_mortem":"..."}' class="w-full px-2.5 py-2 rounded-lg border border-[#dfddd6] bg-white font-mono text-[11px] text-stone-800"></textarea>
+          </div>
+        </details>
       </div>
 
       <!-- ③ 기술적 분석 · 차트 · 변동성 (기본 접힘 · 펼칠 때 15분마다 새로 불러오기) -->
@@ -749,7 +762,7 @@
       c_F2: 'F2 (금융 ROE 업종 비교): ROE ÷ 같은 업종 ROE 중앙값 (P2와 같은 계산)',
       c_F3: 'F3 (금융 PBR 위치): 지금 PBR의 자기 과거 대비 위치 (V2와 같은 계산)',
       c_F4: 'F4 (금융 주주환원): (배당 + 자사주 매입) ÷ 순이익 ÷ 40% (S1과 같은 계산)',
-      tip_3split: '평단 대비 −20% 이상 하락한 구간이에요. 원인을 ① 거시·시장 동반 하락 ② 일시적 업황 둔화 ③ 기업 본질(해자·재무) 훼손으로 3분해해 재점검해요.',
+      tip_3split: '평단 대비 −20% 이상 하락한 구간이에요. 원인을 ① 거시·시장 동반 하락 ② 일시적 업황 둔화 ③ 기업 본질(해자·재무) 훼손으로 3분해해 재점검해요.\n눌러서 점검 결과 보기',
       tip_peak: 'PER은 과거 하위(≤30%)인데 PBR은 상위(≥70%)인 구간이에요. 경기민감·사이클 업종에서 일시적 이익 정점(고점 착시)이 아닌지 분기 실적 추세를 점검해요.',
       tip_near52: '52주 최고가 대비 −15% 이내에 위치한 섹터예요. 추세 강세와 과열 여부를 함께 살펴보세요.',
       t_align: '5일·20일·60일 평균 주가의 순서예요.\n5>20>60 정배열은 상승 흐름, 반대 역배열은 하락 흐름, 섞이면 혼조예요.\n참고 범위예요. 이것 하나로 매매 신호가 되지는 않아요.',
@@ -811,7 +824,8 @@
       extrasCache: {}, commCache: {}, commOpen: false, techCache: {}, techOpen: false, briefCache: {},
       livePriceCache: {}, qualAutoTried: {}, qualAutoTimer: null, qualBusy: {}, qualTick: null,
       flowMkt: 'US', secStatMkt: 'KR', flowData: null, flowLoading: false, mktBriefs: { US: null, KR: null },
-      watchTrends: {}, watchTrendsLoading: false, watchTrendsErr: ''
+      watchTrends: {}, watchTrendsLoading: false, watchTrendsErr: '',
+      split3Cache: {}, split3Open: false, split3Loading: false
     };
     function getActiveWeights() {
       return state.wprof === 'custom' ? state.customW : (WEIGHT_PROFILES[state.wprof] || WEIGHT_PROFILES.balanced).w;
@@ -990,7 +1004,7 @@
         const st = !isNum(h.gap_pct) ? 'N/A' : (h.gap_pct <= 0 ? '손절 충족' : (isNum(h.atr_mult) && h.atr_mult <= 1 ? '주의' : '여유'));
         const stTone = st === '손절 충족' ? 'bad' : st === '주의' ? 'warn' : st === '여유' ? 'ok' : 'neutral';
         const vsBuy = (isNum(h.price) && isNum(h.buy_price) && h.buy_price > 0) ? ((h.price - h.buy_price) / h.buy_price) * 100 : null;
-        const splitBadge = (isNum(vsBuy) && vsBuy <= -20) ? ' <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#fff6e6] text-[#a65d00] border border-[#f3d9a4] tip-trigger" data-tip="tip_3split">3분해 재점검</span>' : '';
+        const splitBadge = (isNum(vsBuy) && vsBuy <= -20) ? ' <button type="button" class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#fff6e6] text-[#a65d00] border border-[#f3d9a4] hover:bg-[#ffecd0] cursor-pointer tip-trigger" data-tip="tip_3split" data-open-split3="' + escHtml(h.key) + '">3분해 재점검</button>' : '';
         const barPct = isNum(h.atr_mult) ? Math.max(0, Math.min(100, (h.atr_mult / 4) * 100)) : 0;
         const barCol = st === '손절 충족' ? 'bg-[#c02626]' : st === '주의' ? 'bg-[#d97706]' : 'bg-[#2563eb]';
         return '<tr class="hover:bg-[#faf9f7] cursor-pointer" data-open-detail="' + h.key + '">' +
@@ -1272,12 +1286,144 @@
       bindTooltips();
     }
 
+    function renderSplit3Panel(targetKey) {
+      const wrap = document.getElementById('detail-split3-wrap');
+      if (!wrap) return;
+      const key = targetKey || state.detailKey;
+      const hold = ((DATA && DATA.holdings) || []).find((h) => h.key === key) || null;
+      const vsBuy = (hold && isNum(hold.price) && isNum(hold.buy_price) && hold.buy_price > 0)
+        ? ((hold.price - hold.buy_price) / hold.buy_price) * 100 : null;
+      const isAlertHold = isNum(vsBuy) && vsBuy <= -20;
+
+      if (!state.split3Open) {
+        if (isAlertHold) {
+          wrap.innerHTML =
+            '<div class="rounded-xl border border-[#f3d9a4] bg-[#fffaf0] px-4 py-2.5 flex items-center justify-between gap-2 text-xs">' +
+            '<span class="text-[#8a4d00]">평단 대비 −20% 이상 하락 구간이에요. 시장·업황·회사 원인을 나눠 볼 수 있어요.</span>' +
+            '<button type="button" id="btn-open-split3-bar" class="px-2.5 py-1 rounded-lg bg-[#a65d00] text-white text-[11px] font-medium hover:bg-[#8a4d00] shrink-0">3분해 점검 보기</button></div>';
+          wrap.classList.remove('hidden');
+          const b = document.getElementById('btn-open-split3-bar');
+          if (b) b.onclick = () => { state.split3Open = true; renderSplit3Panel(key); };
+        } else {
+          wrap.classList.add('hidden');
+          wrap.innerHTML = '';
+        }
+        return;
+      }
+
+      wrap.classList.remove('hidden');
+      const d = state.split3Cache[key];
+      if (!d) {
+        wrap.innerHTML =
+          '<div class="card p-4 sm:p-5 border border-[#f3d9a4] bg-[#fffdf8] space-y-2">' +
+          '<div class="flex items-center justify-between"><h3 class="text-sm font-semibold text-[#8a4d00]">3분해 점검</h3><button type="button" id="btn-close-split3" class="text-xs text-stone-500 hover:text-stone-900">접기</button></div>' +
+          '<p class="text-xs text-stone-500">매수일 이후 시장·업황·회사 변화를 불러오는 중이에요...</p></div>';
+        const cb = document.getElementById('btn-close-split3');
+        if (cb) cb.onclick = () => { state.split3Open = false; renderSplit3Panel(key); };
+        if (!state.split3Loading) {
+          state.split3Loading = true;
+          const [mk, cd] = String(key || '').split(':');
+          google.script.run
+            .withSuccessHandler((res) => {
+              state.split3Loading = false;
+              if (res && res.ok) state.split3Cache[key] = res;
+              if (state.detailKey === key) renderSplit3Panel(key);
+            })
+            .withFailureHandler(() => {
+              state.split3Loading = false;
+              if (state.detailKey === key) {
+                wrap.innerHTML = '<div class="card p-4 border border-[#f3d9a4] bg-[#fffdf8] text-xs text-stone-600 flex items-center justify-between"><span>3분해 점검 자료를 불러오지 못했어요. 잠시 후 다시 눌러 보세요.</span><button type="button" id="btn-close-split3" class="text-stone-500 underline">닫기</button></div>';
+                const cb2 = document.getElementById('btn-close-split3');
+                if (cb2) cb2.onclick = () => { state.split3Open = false; renderSplit3Panel(key); };
+              }
+            })
+            .getThreeSplitCheck(mk, cd);
+        }
+        return;
+      }
+
+      const fmtPctSign = (v) => isNum(v) ? ((v >= 0 ? '+' : '') + v.toFixed(1) + '%') : 'N/A';
+      const periodTxt = d.buyDateMissing
+        ? '매수일 미입력'
+        : ('기간: ' + escHtml(d.period.from || d.buyDate) + ' ~ ' + escHtml(d.period.to || d.asOf));
+
+      const box1Body = d.buyDateMissing
+        ? '<div class="text-xs text-stone-500 mt-1">매수일 미입력 (N/A)</div>'
+        : ('<div class="mt-1 space-y-0.5 text-xs tnum">' +
+           '<div><span class="text-stone-500">' + escHtml(d.marketBench.label || '지수') + ':</span> <span class="font-semibold text-stone-900">' + fmtPctSign(d.marketBench.retPct) + '</span></div>' +
+           '<div><span class="text-stone-500">이 종목:</span> <span class="font-semibold text-stone-900">' + fmtPctSign(d.stockRet) + '</span></div></div>');
+
+      const box2Body = d.buyDateMissing
+        ? '<div class="text-xs text-stone-500 mt-1">매수일 미입력 (N/A)</div>'
+        : ('<div class="mt-1 space-y-0.5 text-xs tnum">' +
+           '<div class="text-stone-500">' + escHtml(d.major || '기타') + (d.sectorBench.label ? ' (' + escHtml(d.sectorBench.label) + ')' : '') + '</div>' +
+           '<div class="font-semibold text-stone-900">' + fmtPctSign(d.sectorBench.retPct) + '</div></div>');
+
+      let box3Body = '';
+      if (d.company && d.company.hasHistory && isNum(d.company.curTotal) && isNum(d.company.pastTotal)) {
+        const diffTxt = isNum(d.company.diff) ? ((d.company.diff >= 0 ? '+' : '') + d.company.diff.toFixed(1)) : 'N/A';
+        const catHtml = (d.company.catDiffs || []).map((cd) =>
+          '<span class="inline-block mr-2 text-[11px] text-stone-600">' + escHtml(cd.label) + ' ' + (cd.diff >= 0 ? '+' : '') + cd.diff.toFixed(1) + '</span>'
+        ).join('');
+        box3Body =
+          '<div class="mt-1 space-y-1 text-xs tnum">' +
+          '<div><span class="font-semibold text-stone-900">' + d.company.pastTotal.toFixed(1) + ' → ' + d.company.curTotal.toFixed(1) + '</span> <span class="text-stone-500">(' + diffTxt + ' · ' + escHtml(d.company.pastDate) + ' 대비)</span></div>' +
+          (catHtml ? '<div class="leading-snug">' + catHtml + '</div>' : '') + '</div>';
+      } else {
+        const noteTxt = (d.company && d.company.note) || '점수 이력 없음';
+        const curTxt = (d.company && isNum(d.company.curTotal)) ? (' · 현재 ' + d.company.curTotal.toFixed(1) + '점') : '';
+        box3Body = '<div class="text-xs text-stone-500 mt-1">' + escHtml(noteTxt) + curTxt + '</div>';
+      }
+
+      const qualItems = [];
+      if (d.qualRef && d.qualRef.swot_w) qualItems.push('<div><span class="font-medium text-stone-700">약점(SWOT-W):</span> ' + escHtml(d.qualRef.swot_w) + '</div>');
+      if (d.qualRef && d.qualRef.pre_mortem) qualItems.push('<div><span class="font-medium text-stone-700">사전 부검:</span> ' + escHtml(d.qualRef.pre_mortem) + '</div>');
+      const qualHtml = qualItems.length
+        ? '<div class="rounded-lg bg-white border border-[#ecebe6] px-3 py-2 text-xs text-stone-600 space-y-1">' + qualItems.join('') + '</div>'
+        : '';
+
+      const atrTxt = (hold && isNum(hold.atr_mult)) ? ('×' + hold.atr_mult.toFixed(1)) : 'N/A';
+      const reasonTxt = (d.buyReason || (hold && hold.buy_reason) || '').trim() || '미입력';
+      const staleTxt = (d.qualRef && isNum(d.qualRef.ageDays) && d.qualRef.ageDays >= 30) ? (' (마지막 분석 ' + d.qualRef.ageDays + '일 전)') : '';
+
+      wrap.innerHTML =
+        '<div class="card p-4 sm:p-5 border border-[#f3d9a4] bg-[#fffdf8] space-y-3">' +
+          '<div class="flex flex-wrap items-center justify-between gap-2">' +
+            '<div class="flex flex-wrap items-center gap-2">' +
+              '<h3 class="text-sm font-semibold text-[#8a4d00]">3분해 점검</h3>' +
+              '<span class="text-[11px] text-stone-500">' + periodTxt + '</span>' +
+            '</div>' +
+            '<button type="button" id="btn-close-split3" class="text-xs text-stone-500 hover:text-stone-900 underline underline-offset-2">접기</button>' +
+          '</div>' +
+          '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">' +
+            '<div class="rounded-lg bg-white border border-[#ecebe6] p-3"><div class="text-xs font-semibold text-stone-800">① 시장</div>' + box1Body + '</div>' +
+            '<div class="rounded-lg bg-white border border-[#ecebe6] p-3"><div class="text-xs font-semibold text-stone-800">② 업황</div>' + box2Body + '</div>' +
+            '<div class="rounded-lg bg-white border border-[#ecebe6] p-3"><div class="text-xs font-semibold text-stone-800">③ 회사</div>' + box3Body + '</div>' +
+          '</div>' +
+          (d.summaryLine ? '<p class="text-xs text-stone-800 leading-relaxed bg-[#faf6ec] border border-[#f3e3be] rounded-lg px-3 py-2">' + escHtml(d.summaryLine) + '</p>' : '') +
+          qualHtml +
+          '<div class="text-xs text-stone-700 space-y-1 pt-1">' +
+            '<div class="font-semibold text-stone-800">확인할 것</div>' +
+            '<ol class="list-decimal ml-4 space-y-1 leading-relaxed">' +
+              '<li>손절가 규칙: 종가가 손절가 이하이면 손절 조건 충족 메일이 와요(지금 손절선까지 ' + escHtml(atrTxt) + ').</li>' +
+              '<li>매수 이유 다시 읽기: ' + escHtml(reasonTxt) + ' — 지금도 유효한지 직접 판단해요.</li>' +
+              '<li>정성 분석이 오래됐다면(30일↑) "빠른 AI 분석"으로 갱신해 보세요.' + escHtml(staleTxt) + '</li>' +
+            '</ol>' +
+          '</div>' +
+          '<p class="text-[11px] text-stone-500 pt-2 border-t border-[#f0e6cf]">' + escHtml(d.footerNote || '원인을 나눠 본 참고 자료예요. 매매 판단과 실행은 직접 해요.') + '</p>' +
+        '</div>';
+      const cb = document.getElementById('btn-close-split3');
+      if (cb) cb.onclick = () => { state.split3Open = false; renderSplit3Panel(key); };
+      bindTooltips();
+    }
+
     function renderDetail() {
       const s = findScore(state.detailKey) || ((DATA.scoresKR && DATA.scoresKR[0]) || (DATA.scoresUS && DATA.scoresUS[0]));
-      if (!s) return;
+      if (!s) { renderSplit3Panel(state.detailKey); return; }
       const changed = state.detailKey !== (s.market + ':' + s.code);
       state.detailKey = s.market + ':' + s.code;
       if (changed) { state.commOpen = false; state.techOpen = false; state.testBuyAmt = ''; }
+      renderSplit3Panel(state.detailKey);
 
       const isFin = s.type === '금융';
       const maxS = isFin ? 4 : 10;
@@ -1731,7 +1877,7 @@
       const vsBuyCls = (h) => state.hideAmt ? 'text-stone-400' : (isNum(h.vsBuy) && h.vsBuy < 0 ? 'text-[#c02626]' : 'text-[#157347]');
       document.getElementById('hp-hold-tbody').innerHTML = hs.map((h, i) =>
         '<tr class="hover:bg-[#faf9f7]">' +
-          '<td class="py-2 pr-2 font-medium text-stone-900 cursor-pointer whitespace-nowrap sticky-col" data-open-detail="' + escHtml(h.key) + '"><span class="underline decoration-stone-300 underline-offset-4">' + escHtml(h.name) + '</span> ' + mktBadge(h.market) + ((isNum(h.vsBuy) && h.vsBuy <= -20) ? ' <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#fff6e6] text-[#a65d00] border border-[#f3d9a4] tip-trigger" data-tip="tip_3split">3분해 재점검</span>' : '') + '</td>' +
+          '<td class="py-2 pr-2 font-medium text-stone-900 cursor-pointer whitespace-nowrap sticky-col" data-open-detail="' + escHtml(h.key) + '"><span class="underline decoration-stone-300 underline-offset-4">' + escHtml(h.name) + '</span> ' + mktBadge(h.market) + ((isNum(h.vsBuy) && h.vsBuy <= -20) ? ' <button type="button" class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#fff6e6] text-[#a65d00] border border-[#f3d9a4] hover:bg-[#ffecd0] cursor-pointer tip-trigger" data-tip="tip_3split" data-open-split3="' + escHtml(h.key) + '">3분해 재점검</button>' : '') + '</td>' +
           '<td class="py-2 px-1.5"><select id="hm-' + i + '" class="px-1.5 py-0.5 bg-[#faf9f7] border border-[#dfddd6] rounded text-stone-800"><option value="가치형" ' + (h.method === '가치형' ? 'selected' : '') + '>가치형</option><option value="추세형" ' + (h.method === '추세형' ? 'selected' : '') + '>추세형</option></select></td>' +
           '<td class="py-2 px-1.5 text-right">' + (state.hideAmt ? '<span class="text-stone-400 select-none">••••</span>' : '<input id="hq-' + i + '" type="number" min="0" value="' + h.qty + '" class="w-16 text-right px-1.5 py-0.5 bg-[#faf9f7] border border-[#dfddd6] rounded" />') + '</td>' +
           '<td class="py-2 px-1.5 text-right">' + (state.hideAmt ? '<span class="text-stone-400 select-none">••••</span>' : '<input id="hb-' + i + '" type="number" min="0" step="' + (h.market === 'KR' ? 500 : 0.1) + '" value="' + (h.buy_price ?? '') + '" class="w-24 text-right px-1.5 py-0.5 bg-[#faf9f7] border border-[#dfddd6] rounded" />') + '</td>' +
@@ -1747,7 +1893,7 @@
       document.getElementById('hp-hold-cards').innerHTML = hs.map((h, i) =>
         '<div class="rounded-xl border border-[#e5e4de] bg-[#faf9f7] p-3.5 space-y-2.5 text-xs tnum">' +
           '<div class="flex items-center justify-between gap-2">' +
-            '<div class="font-semibold text-stone-900 cursor-pointer" data-open-detail="' + escHtml(h.key) + '">' + escHtml(h.name) + ' ' + mktBadge(h.market) + ((isNum(h.vsBuy) && h.vsBuy <= -20) ? ' <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#fff6e6] text-[#a65d00] border border-[#f3d9a4] tip-trigger" data-tip="tip_3split">3분해 재점검</span>' : '') + '</div>' +
+            '<div class="font-semibold text-stone-900 cursor-pointer" data-open-detail="' + escHtml(h.key) + '">' + escHtml(h.name) + ' ' + mktBadge(h.market) + ((isNum(h.vsBuy) && h.vsBuy <= -20) ? ' <button type="button" class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#fff6e6] text-[#a65d00] border border-[#f3d9a4] hover:bg-[#ffecd0] cursor-pointer tip-trigger" data-tip="tip_3split" data-open-split3="' + escHtml(h.key) + '">3분해 재점검</button>' : '') + '</div>' +
             '<div class="text-right"><span class="font-semibold">' + fmtPrice(h.market, h.price) + '</span> <span class="' + vsBuyCls(h) + '">' + (!isNum(h.vsBuy) ? '' : vsBuyTxt(h)) + '</span></div>' +
           '</div>' +
           '<div class="flex justify-between text-[11px] text-stone-500"><span>손절가: ' + maskAmt(fmtPrice(h.market, h.stop_price)) + '</span><span>손절선까지(하루 변동폭): ' + (isNum(h.atr_mult) ? '×' + h.atr_mult.toFixed(1) : 'N/A') + '</span></div>' +
@@ -1962,7 +2108,28 @@
       bindTooltips();
     }
     function bindGoto() { document.querySelectorAll('[data-goto]').forEach((b) => { if (b.dataset.gotoBound) return; b.dataset.gotoBound = '1'; b.addEventListener('click', () => switchTab(b.dataset.goto)); }); }
-    function bindRowClicks() { document.querySelectorAll('[data-open-detail]').forEach((el) => { if (el.dataset.odBound) return; el.dataset.odBound = '1'; el.addEventListener('click', () => { state.detailKey = el.dataset.openDetail; switchTab('detail'); }); }); }
+    function bindRowClicks() {
+      document.querySelectorAll('[data-open-split3]').forEach((el) => {
+        if (el.dataset.s3Bound) return;
+        el.dataset.s3Bound = '1';
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.detailKey = el.dataset.openSplit3;
+          state.split3Open = true;
+          switchTab('detail');
+        });
+      });
+      document.querySelectorAll('[data-open-detail]').forEach((el) => {
+        if (el.dataset.odBound) return;
+        el.dataset.odBound = '1';
+        el.addEventListener('click', () => {
+          const nextKey = el.dataset.openDetail;
+          if (state.detailKey !== nextKey) state.split3Open = false;
+          state.detailKey = nextKey;
+          switchTab('detail');
+        });
+      });
+    }
 
     let scoresLoaded = false, scoresLoading = false;
     function loadScores(force) {
@@ -2163,6 +2330,55 @@
     }
     document.getElementById('btn-gen-qual-fast').addEventListener('click', () => runQualAI('fast'));
     document.getElementById('btn-gen-qual-deep').addEventListener('click', () => runQualAI('deep'));
+    document.getElementById('btn-copy-qual-prompt').addEventListener('click', () => {
+      const s = findScore(state.detailKey);
+      if (!s) { showToast('먼저 종목을 선택해 주세요.'); return; }
+      const ex = state.extrasCache[state.detailKey] || {};
+      const ev = [
+        '[1] 정량 점수: 총점 ' + fmtFix(s.total, 1) + ' (수익성 ' + fmtFix(s.sub_profit, 1) + ', 이익의 질 ' + fmtFix(s.sub_quality, 1) + ', 성장성 ' + fmtFix(s.sub_growth, 1) + ', 저평가 ' + fmtFix(s.sub_value, 1) + ', 주주환원 ' + fmtFix(s.sub_return, 1) + ')',
+        '[2] 핵심 지표: 보고서 ' + (s.latest_report || 'N/A') + ', ROE ' + fmtPct100(s.roe) + ', PER ' + fmtFix(s.per_now, 1, '배') + ', PBR ' + fmtFix(s.pbr_now, 2, '배')
+      ];
+      let idx = 3;
+      (ex.filings || []).slice(0, 5).forEach((f) => ev.push('[' + (idx++) + '] 공시(' + (f.date || '') + '): ' + (f.title || '')));
+      (ex.news || []).slice(0, 5).forEach((n) => ev.push('[' + (idx++) + '] 뉴스(' + (n.source || '') + '): ' + (n.title || '')));
+      const promptText = [
+        '원칙: 매수·매도 추천, 고정 등급, 관문 통과 라벨, 목표 주가, 목표 비중, 수익 확률 제시는 절대 금지한다.',
+        '제공된 근거 번호([1], [2] 등)를 인용하고, 확인되지 않은 내용은 "미확인" 또는 "추정"이라고 적어라.',
+        '반드시 순수 JSON 객체만 반환해라(마크다운 설명 금지). 키: summary_line, rev_mix, moat_level("넓음"|"보통"|"좁음"), moat_tags, swot_s, swot_w, swot_o, swot_t, pre_mortem.',
+        '종목: ' + s.name + ' (' + s.market + ':' + s.code + ', ' + (s.major || '기타') + ')',
+        '[근거 목록]',
+        ev.join('\n')
+      ].join('\n');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(promptText).then(() => showToast('✓ 프롬프트를 복사했어요. Gemini 앱에 붙여 넣어 보세요.')).catch(() => showToast('복사에 실패했어요. 브라우저 권한을 확인해 주세요.'));
+      } else {
+        showToast('이 브라우저에서는 자동 복사를 지원하지 않아요.');
+      }
+    });
+    document.getElementById('btn-save-qual-app').addEventListener('click', () => {
+      const s = findScore(state.detailKey);
+      if (!s) { showToast('먼저 종목을 선택해 주세요.'); return; }
+      const inp = document.getElementById('inp-qual-app-json');
+      const raw = String((inp && inp.value) || '').trim();
+      if (!raw) { showToast('JSON을 먼저 붙여 넣어 주세요.'); return; }
+      const btn = document.getElementById('btn-save-qual-app');
+      btn.disabled = true; btn.textContent = '저장 중...';
+      google.script.run
+        .withSuccessHandler((res) => {
+          btn.disabled = false; btn.textContent = 'JSON 시트에 저장';
+          if (!res || !res.ok) { showToast((res && res.message) || '저장에 실패했어요.'); return; }
+          if (!DATA.qual) DATA.qual = {};
+          DATA.qual[s.market + ':' + s.code] = res.qual;
+          if (inp) inp.value = '';
+          showToast(res.qual && res.qual.saved ? '✓ Gemini 앱 분석을 시트에 저장했어요' : '✓ 화면에 반영했어요 (직접 작성 메모 보호로 시트 덮어쓰기 안 함)');
+          renderDetail();
+        })
+        .withFailureHandler((e) => {
+          btn.disabled = false; btn.textContent = 'JSON 시트에 저장';
+          showToast('저장 오류: ' + (e && e.message ? e.message : e));
+        })
+        .saveQualFromApp(s.market, s.code, s.name, raw);
+    });
 
     document.getElementById('toggle-tech').addEventListener('click', () => {
       state.techOpen = !state.techOpen;

@@ -230,8 +230,8 @@ t('v0.8.7 2단 AI 정성 분석(fast LOW / deep HIGH + google_search · x-goog-a
   assert.strictEqual(aiFast.ok, true);
   assert.strictEqual(aiFast.qual.mode, 'fast');
   assert.strictEqual(lastGeminiHeaders['x-goog-api-key'], 'SECRET_GEMINI_777', '공식 x-goog-api-key 헤더 사용');
-  assert.ok(/gemini-3\.8-flash/.test(lastGeminiUrl), 'gemini-3.8-flash 우선 호출: ' + lastGeminiUrl);
-  assert.strictEqual(lastGeminiBody.generationConfig.thinkingConfig.thinkingLevel, 'LOW');
+  assert.ok(/gemini-3\.5-flash-lite/.test(lastGeminiUrl), 'G1 빠른 정성 분석은 Flash-Lite 우선 호출: ' + lastGeminiUrl);
+  assert.strictEqual(lastGeminiBody.generationConfig.temperature, 0.3, 'G1 Flash-Lite는 temperature 0.3 사용');
 
   // v0.8.9a: 무료 등급은 검색 연결 미지원 → 기본은 검색 없이, 스크립트 속성 GEMINI_SEARCH=TRUE일 때만 검색 시도(기대값 변경 사유: CHANGELOG)
   const aiDeep0 = vm.runInContext("generateQualAI('KR', '005930', '예시전자', 'deep')", ctx);
@@ -395,7 +395,7 @@ t('v0.8.9a: AI 호출 기록 — 성공 OK·실패 AI_FAIL(주간 보고 실패 
   try {
     const r = vm.runInContext("callGeminiJson_('x', false, { deep: true, label: 't' })", ctx);
     assert.strictEqual(r.ok, false);
-  } finally { ctx.UrlFetchApp.fetch = origFetch; }
+  } finally { ctx.UrlFetchApp.fetch = origFetch; Object.keys(props).forEach(k => { if (/^GEMINI_USE_/.test(k)) delete props[k]; }); }
   assert.ok(rl().some(r => r[1] === 'gemini_t' && r[2] === 'AI_FAIL'));
   assert.ok(!rl().some(r => /SECRET_GEMINI_777/.test(String(r[3]))), '기록에 키 없음');
   const sum = vm.runInContext("Lib.summarizeRunLog(readTable_('run_log'), '2000-01-01')", ctx);
@@ -661,5 +661,273 @@ t('v0.8.9c: 보유 종목 ATR — 가격 이력 파일(prices_daily) 머리글 �
     assert.ok(m['US:GOOG'] > 0, '이력 없는 미국 종목은 야후 일봉으로 계산: ' + m['US:GOOG']);
   } finally { ctx.SpreadsheetApp.openById = origOpen; delete props.HISTORY_ID; }
 });
+t('v0.8.9c L: getThreeSplitCheck 매수일 없음·수익률 계산·한/미 점수 비교·금지표현 없음·시트 쓰기 0회', () => {
+  const holdSh = main.getSheetByName('holdings');
+  const origHoldData = holdSh.data.map(r => r.slice());
+  const shHist = main.getSheetByName('scores_history') || main.insertSheet('scores_history');
+  const origHistData = shHist.data.map(r => r.slice());
+  const origFetch = ctx.UrlFetchApp.fetch;
+  const origFetchAll = ctx.UrlFetchApp.fetchAll;
+  const origSetValues = Range.prototype.setValues;
+
+  let writeCount = 0;
+  Range.prototype.setValues = function (v) { writeCount++; return origSetValues.call(this, v); };
+
+  const makeChart = (prices) => {
+    const startSec = Math.floor(new Date('2026-01-05T00:00:00Z').getTime() / 1000);
+    const tsArr = prices.map((_, i) => startSec + i * 86400 * 10);
+    return JSON.stringify({
+      chart: { result: [{ timestamp: tsArr, indicators: { quote: [{ close: prices }] } }] }
+    });
+  };
+
+  try {
+    // 1) 매수일 없음 -> ①② N/A, 오류 없음, 야후 호출 0회, 시트 쓰기 0회
+    const hdr = origHoldData[0].slice();
+    const buyDateIdx = hdr.indexOf('buy_date');
+    assert.ok(buyDateIdx >= 0, 'holdings에 buy_date 칸 존재');
+    const rowNoDate = origHoldData[1].slice();
+    rowNoDate[buyDateIdx] = '';
+    holdSh.data = [hdr, rowNoDate];
+
+    let yahooCalls = 0;
+    ctx.UrlFetchApp.fetch = (u) => { yahooCalls++; return { getResponseCode: () => 200, getContentText: () => '{}' }; };
+    ctx.UrlFetchApp.fetchAll = (reqs) => reqs.map((r) => { yahooCalls++; return { getResponseCode: () => 200, getContentText: () => '{}' }; });
+
+    writeCount = 0;
+    delete cacheStore['split3_v1_KR_005930'];
+    const rNoDate = vm.runInContext("getThreeSplitCheck('KR', '005930')", ctx);
+    assert.strictEqual(rNoDate.ok, true);
+    assert.strictEqual(rNoDate.buyDateMissing, true);
+    assert.strictEqual(rNoDate.marketBench.retPct, null, '매수일 없으면 ① 시장 N/A');
+    assert.strictEqual(rNoDate.sectorBench.retPct, null, '매수일 없으면 ② 업황 N/A');
+    assert.strictEqual(rNoDate.stockRet, null, '매수일 없으면 종목 수익률 N/A');
+    assert.strictEqual(yahooCalls, 0, '매수일 없으면 야후 호출 0회');
+    assert.strictEqual(writeCount, 0, '시트 쓰기 0회');
+
+    // 2) 매수일 있음(KR 005930 + US GOOG): 수익률 계산 + 한국 점수 차이 + 미국 점수 이력 없음 + 6시간 캐시
+    const krRow = origHoldData[1].slice();
+    krRow[buyDateIdx] = '2026-01-05';
+    const usRow = origHoldData[2] ? origHoldData[2].slice() : null;
+    if (usRow) usRow[buyDateIdx] = '2026-01-05';
+    holdSh.data = usRow ? [hdr, krRow, usRow] : [hdr, krRow];
+
+    shHist.data = [
+      ['snapshot_date', 'code', 'name', 'sector', 'type', 'status', 'total', 'total_known', 'total_max', 'na_filled', 'mcap_asof',
+        's_P1', 's_P2', 's_Q1', 's_Q2', 's_G1', 's_G2', 's_V1', 's_V2', 's_S1', 's_S2', 's_F1', 's_F2', 's_F3', 's_F4'],
+      ['2026-01-04', '005930', '예시전자', '21', '일반', '순위', 9.0, 9.0, 9.0, 0, '2026-01-04',
+        1, 1, 1, 1, 1, 1, 1, 0.5, 0.5, 1, '', '', '', '']
+    ];
+
+    const fakeBySym = (url) => {
+      yahooCalls++;
+      if (/005930/.test(url)) return { getResponseCode: () => 200, getContentText: () => makeChart([100, 76]) }; // -24.0%
+      if (/069500/.test(url)) return { getResponseCode: () => 200, getContentText: () => makeChart([100, 92]) }; // -8.0%
+      if (/091160/.test(url)) return { getResponseCode: () => 200, getContentText: () => makeChart([100, 85]) }; // -15.0%
+      if (/GOOG/.test(url)) return { getResponseCode: () => 200, getContentText: () => makeChart([200, 150]) }; // -25.0%
+      if (/SPY/.test(url)) return { getResponseCode: () => 200, getContentText: () => makeChart([100, 95]) }; // -5.0%
+      if (/XLC/.test(url)) return { getResponseCode: () => 200, getContentText: () => makeChart([100, 90]) }; // -10.0%
+      return { getResponseCode: () => 200, getContentText: () => makeChart([100, 100]) };
+    };
+    ctx.UrlFetchApp.fetch = fakeBySym;
+    ctx.UrlFetchApp.fetchAll = (reqs) => reqs.map((r) => fakeBySym(r.url));
+
+    delete cacheStore['split3_v1_KR_005930'];
+    delete cacheStore['split3_v1_US_GOOG'];
+    yahooCalls = 0;
+    writeCount = 0;
+
+    const rKr = vm.runInContext("getThreeSplitCheck('KR', '005930')", ctx);
+    assert.strictEqual(rKr.ok, true);
+    assert.strictEqual(rKr.stockRet, -24.0, 'KR 종목 수익률 -24.0%');
+    assert.strictEqual(rKr.marketBench.retPct, -8.0, 'KODEX 200 수익률 -8.0%');
+    assert.strictEqual(rKr.sectorBench.retPct, -15.0, '섹터 ETF 수익률 -15.0%');
+    assert.strictEqual(rKr.company.hasHistory, true, '한국 scores_history 매칭');
+    assert.strictEqual(rKr.company.pastTotal, 9.0);
+    assert.ok(rKr.company.diff !== null, '한국 점수 차이 계산됨');
+    assert.ok(rKr.company.catDiffs.length > 0, '한국 분류별 점수 차이 포함');
+    assert.strictEqual(writeCount, 0, 'KR 조회 시트 쓰기 0회');
+
+    const callsAfterKr = yahooCalls;
+    const rKr2 = vm.runInContext("getThreeSplitCheck('KR', '005930')", ctx);
+    assert.strictEqual(yahooCalls, callsAfterKr, '6시간 캐시 적중으로 2회차 야후 호출 0회');
+    assert.strictEqual(rKr2.stockRet, -24.0);
+
+    const rUs = vm.runInContext("getThreeSplitCheck('US', 'GOOG')", ctx);
+    assert.strictEqual(rUs.ok, true);
+    assert.strictEqual(rUs.company.hasHistory, false);
+    assert.strictEqual(rUs.company.note, '점수 이력 없음', '미국은 점수 이력 없음');
+    assert.strictEqual(writeCount, 0, 'US 조회 시트 쓰기 0회');
+
+    const forbid = /매도하세요|보유하세요|추가 매수|추천/;
+    assert.ok(!forbid.test(JSON.stringify(rKr)), 'KR 반환값에 금지 표현 없음');
+    assert.ok(!forbid.test(JSON.stringify(rUs)), 'US 반환값에 금지 표현 없음');
+
+    const html = fs.readFileSync(__dirname + '/../src/Dashboard.html', 'utf8');
+    assert.ok(html.includes('눌러서 점검 결과 보기'), 'tip_3split 툴팁 문구 포함');
+    assert.ok(html.includes('data-open-split3') && html.includes('renderSplit3Panel'), '3분해 배지 클릭·패널 렌더링 코드 포함');
+    assert.ok(html.includes('원인을 나눠 본 참고 자료예요. 매매 판단과 실행은 직접 해요.'), '하단 고정 문구 포함');
+    const panelSlice = html.slice(html.indexOf('function renderSplit3Panel'), html.indexOf('function renderDetail'));
+    assert.ok(!forbid.test(panelSlice), 'Dashboard 3분해 패널 문구에 금지 표현 없음');
+  } finally {
+    Range.prototype.setValues = origSetValues;
+    ctx.UrlFetchApp.fetch = origFetch;
+    ctx.UrlFetchApp.fetchAll = origFetchAll;
+    holdSh.data = origHoldData;
+    shHist.data = origHistData;
+    delete cacheStore['split3_v1_KR_005930'];
+    delete cacheStore['split3_v1_US_GOOG'];
+  }
+});
+
+t('v0.8.9c G1~G7: 사용량 한도·429 소진·커뮤니티 6시간 캐시·근거번호·saveQualFromApp·시스템 프롬프트·살아있는 모델 확인', () => {
+  const origFetch = ctx.UrlFetchApp.fetch;
+  const origQualData = main.getSheetByName('qual').data.map(r => r.slice());
+  try {
+    // G6 시스템 프롬프트 + G4 근거 번호([1][2]) + G1 빠른 분석 Flash-Lite 우선
+    let capBody = null, capUrl = '';
+    ctx.UrlFetchApp.fetch = (url, opts) => {
+      if (/v1beta\/models(\?|$)/.test(url)) {
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ models: [{ name: 'models/gemini-3.8-flash' }, { name: 'models/gemini-3.6-flash' }, { name: 'models/gemini-3.5-flash-lite' }] }) };
+      }
+      if (/generativelanguage\.googleapis\.com/.test(url)) {
+        capUrl = String(url);
+        capBody = opts && opts.payload ? JSON.parse(opts.payload) : null;
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ summary_line: '요약[1]', rev_mix: '반도체[1]', moat_level: '보통', moat_tags: '규모', swot_s: '강점[1]', swot_w: '약점[2]', swot_o: '기회', swot_t: '위협', pre_mortem: '마진' }) }] } }] }) };
+      }
+      return origFetch(url, opts);
+    };
+    delete cacheStore['gemini_alive_models_v1'];
+    const rFast = vm.runInContext("generateQualAI('KR', '005930', '예시전자', 'fast')", ctx);
+    assert.strictEqual(rFast.ok, true);
+    assert.strictEqual(rFast.qual.model, 'gemini-3.5-flash-lite', 'G1 빠른 분석 Flash-Lite 우선');
+    assert.ok(capBody && capBody.systemInstruction && /매수·매도 추천/.test(capBody.systemInstruction.parts[0].text), 'G6 공통 시스템 프롬프트 포함');
+    assert.ok(/\[1\]/.test(capBody.contents[0].parts[0].text) && /\[2\]/.test(capBody.contents[0].parts[0].text), 'G4 근거 목록 [1][2] 번호 포함');
+
+    // G2 사용량 증가 및 429 소진 시 다음 모델 건너뛰기
+    const usedLite = vm.runInContext("geminiUseCount_('gemini-3.5-flash-lite')", ctx);
+    assert.ok(usedLite >= 1, 'G2 사용량 카운트 증가');
+    const seen429 = [];
+    ctx.UrlFetchApp.fetch = (url) => {
+      if (/v1beta\/models(\?|$)/.test(url)) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ models: [{ name: 'models/gemini-3.8-flash' }, { name: 'models/gemini-3.6-flash' }, { name: 'models/gemini-3.5-flash-lite' }] }) };
+      if (/generativelanguage\.googleapis\.com/.test(url)) {
+        const m = String(url).match(/models\/([^:]+):/);
+        if (m) seen429.push(m[1]);
+        if (m && m[1] === 'gemini-3.8-flash') return { getResponseCode: () => 429, getContentText: () => JSON.stringify({ error: { message: 'quota exceeded' } }) };
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) };
+      }
+      return origFetch(url);
+    };
+    const r429a = vm.runInContext("callGeminiJson_('테스트', false, { deep: true, label: 'g2_test' })", ctx);
+    assert.strictEqual(r429a.model, 'gemini-3.6-flash', '429 시 다음 모델(3.6)로 폴백');
+    seen429.length = 0;
+    const r429b = vm.runInContext("callGeminiJson_('테스트2', false, { deep: true, label: 'g2_test2' })", ctx);
+    assert.strictEqual(r429b.model, 'gemini-3.6-flash', '429 소진 표시 후 3.8 건너뛰고 바로 3.6 호출');
+    assert.ok(seen429.indexOf('gemini-3.8-flash') < 0, '소진된 3.8은 재호출하지 않음');
+    delete props[vm.runInContext("geminiUseKey_('gemini-3.8-flash')", ctx)];
+
+    // G7 살아 있는 모델 목록에 없는 모델 건너뛰기
+    delete cacheStore['gemini_alive_models_v1'];
+    const seenAlive = [];
+    ctx.UrlFetchApp.fetch = (url) => {
+      if (/v1beta\/models(\?|$)/.test(url)) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ models: [{ name: 'models/gemini-3.5-flash-lite' }] }) };
+      if (/generativelanguage\.googleapis\.com/.test(url)) {
+        const m = String(url).match(/models\/([^:]+):/);
+        if (m) seenAlive.push(m[1]);
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) };
+      }
+      return origFetch(url);
+    };
+    const rAlive = vm.runInContext("callGeminiJson_('테스트', false, { deep: true, label: 'g7_test' })", ctx);
+    assert.strictEqual(rAlive.model, 'gemini-3.5-flash-lite', 'G7 목록에 있는 모델만 호출');
+    assert.deepStrictEqual(seenAlive, ['gemini-3.5-flash-lite']);
+    delete cacheStore['gemini_alive_models_v1'];
+    // Claude: 목록에 이번 순서의 모델이 하나도 없으면 거르지 않고 그대로 시도(fail-open)
+    ctx.UrlFetchApp.fetch = (url) => {
+      if (/v1beta\/models(\?|$)/.test(url)) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ models: [{ name: 'models/other-model' }] }) };
+      if (/generativelanguage\.googleapis\.com/.test(url)) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) };
+      return origFetch(url);
+    };
+    const rOpen = vm.runInContext("callGeminiJson_('테스트', false, { deep: true, label: 'g7_open' })", ctx);
+    assert.strictEqual(rOpen.ok, true, '목록과 겹치는 모델이 없으면 필터 무시');
+    delete cacheStore['gemini_alive_models_v1'];
+
+    // G3 커뮤니티 요약 6시간 캐시 (2회차 AI 호출 0회)
+    delete cacheStore['comm_v1_US_NVDA'];
+    let commCalls = 0;
+    ctx.UrlFetchApp.fetch = (url, opts) => {
+      if (/v1beta\/models(\?|$)/.test(url)) return { getResponseCode: () => 200, getContentText: () => '{}' };
+      if (/generativelanguage\.googleapis\.com/.test(url)) {
+        commCalls++;
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: '- 요약 1\n- 요약 2' }] } }] }) };
+      }
+      return origFetch(url, opts);
+    };
+    const c1 = vm.runInContext("getCommunitySummary('US', 'NVDA', 'NVIDIA')", ctx);
+    assert.strictEqual(c1.hasAI, true);
+    assert.strictEqual(commCalls, 1);
+    const c2 = vm.runInContext("getCommunitySummary('US', 'NVDA', 'NVIDIA')", ctx);
+    assert.strictEqual(commCalls, 1, 'G3 6시간 캐시 재사용으로 2회차 AI 호출 0회');
+    assert.strictEqual(c2.summary, c1.summary);
+
+    // G5 saveQualFromApp: saveQualNote_(..., 'gemini_app') 호출 및 manual 보호
+    const appJson = JSON.stringify({ rev_mix: '클라우드 60%', moat_level: '넓음', moat_tags: '전환비용', swot_s: '강점', swot_w: '약점', swot_o: '기회', swot_t: '위협', pre_mortem: '성장 둔화' });
+    const svApp = vm.runInContext("saveQualFromApp('US', 'MSFT', 'Microsoft', " + JSON.stringify(appJson) + ")", ctx);
+    assert.strictEqual(svApp.ok, true);
+    assert.strictEqual(svApp.qual.saved, true);
+    assert.strictEqual(svApp.qual.source, 'gemini_app', 'G5 source=gemini_app 저장');
+    // gemini_app 저장 행은 보호 대상이라 자동 AI 분석(ai_fast)이 덮어쓰지 않음
+    ctx.UrlFetchApp.fetch = origFetch;
+    const aiOver = vm.runInContext("generateQualAI('US', 'MSFT', 'Microsoft', 'fast')", ctx);
+    assert.strictEqual(aiOver.ok, true);
+    assert.strictEqual(aiOver.qual.saved, false, 'G5 gemini_app 행은 자동 AI가 덮어쓰지 않음');
+    assert.strictEqual(aiOver.qual.protectedSource, 'gemini_app');
+
+    const html = fs.readFileSync(__dirname + '/../src/Dashboard.html', 'utf8');
+    assert.ok(html.includes('btn-copy-qual-prompt') && html.includes('btn-save-qual-app') && html.includes('saveQualFromApp'), 'Dashboard.html G5 프롬프트 복사·JSON 붙여넣기 UI 존재');
+  } finally {
+    ctx.UrlFetchApp.fetch = origFetch;
+    main.getSheetByName('qual').data = origQualData;
+    delete cacheStore['gemini_alive_models_v1'];
+    delete cacheStore['comm_v1_US_NVDA'];
+  }
+});
+
+t('v0.8.9c G8: callGeminiJson_ 전송 payload에 보유 수량·평단가·현금·이메일·API키·시트 주소 미포함', () => {
+  const origFetch = ctx.UrlFetchApp.fetch;
+  const origEmail = props.SEC_EMAIL;
+  const origUrl = props.SHEET_URL;
+  props.SEC_EMAIL = 'private-user@example.org';
+  props.SHEET_URL = 'https://docs.google.com/spreadsheets/d/FAKE_SHEET_ID_12345';
+  const payloads = [];
+  ctx.UrlFetchApp.fetch = (url, opts) => {
+    if (/v1beta\/models(\?|$)/.test(url)) return { getResponseCode: () => 200, getContentText: () => '{}' };
+    if (/generativelanguage\.googleapis\.com/.test(url)) {
+      payloads.push(String(opts && opts.payload || ''));
+      return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ summary_line: '요약', rev_mix: '사업', moat_level: '보통', moat_tags: '태그', swot_s: 's', swot_w: 'w', swot_o: 'o', swot_t: 't', pre_mortem: 'p' }) }] } }] }) };
+    }
+    return origFetch(url, opts);
+  };
+  try {
+    delete cacheStore['comm_v1_KR_005930'];
+    vm.runInContext("generateQualAI('KR', '005930', '예시전자', 'fast')", ctx);
+    vm.runInContext("getCommunitySummary('KR', '005930', '예시전자')", ctx);
+    assert.ok(payloads.length >= 2, 'payload 2건 이상 수집');
+    const allSent = payloads.join('\n');
+    const forbidden = [
+      '76000', '6000000', 'SECRET_GEMINI_777', 'SECRET_DART_999', 'SECRET_PORTAL_888',
+      'private-user@example.org', 'docs.google.com/spreadsheets', 'FAKE_SHEET_ID_12345'
+    ];
+    forbidden.forEach((tok) => {
+      assert.ok(allSent.indexOf(tok) < 0, 'G8 민감 정보 전송 금지 위반: ' + tok);
+    });
+  } finally {
+    ctx.UrlFetchApp.fetch = origFetch;
+    if (origEmail === undefined) delete props.SEC_EMAIL; else props.SEC_EMAIL = origEmail;
+    if (origUrl === undefined) delete props.SHEET_URL; else props.SHEET_URL = origUrl;
+    delete cacheStore['comm_v1_KR_005930'];
+  }
+});
+
 console.log('webapp ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

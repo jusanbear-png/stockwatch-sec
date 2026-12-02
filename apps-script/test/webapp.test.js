@@ -290,7 +290,11 @@ t('refreshSingleStock: 실시간 주가 기준 PER·PBR 계산', () => {
 t('Dashboard.html v0.8.7 원칙·기능 검증(프라이버시·티커바·프리셋·3단 한줄요약·2단AI·B10차트·금지문구없음)', () => {
   const html = fs.readFileSync(__dirname + '/../src/Dashboard.html', 'utf8');
   assert.ok(/btn-privacy/.test(html) && /hideAmt:\s*true/.test(html), '기본 금액 숨김 토글');
-  assert.ok(/home-mkt-strip/.test(html) && /mkt-temp-bar/.test(html), '홈 티커바 + 시장 온도 카드');
+  assert.ok(!/home-mkt-strip/.test(html) && /mkt-temp-bar/.test(html), 'v0.8.9b A: 홈 티커바 삭제 + 시장 온도 카드 유지');
+  const guideHtml = (html.match(/<section id="page-guide"[\s\S]*?<\/section>/) || [''])[0];
+  assert.ok(guideHtml.includes('1. 이 프로그램이 하는 일과 하지 않는 일') && guideHtml.includes('4. 언제 무엇이 일어나나'), 'v0.8.9b B: 안내 탭 본문');
+  assert.ok(!/용어집/.test(guideHtml), 'v0.8.9b B: 안내 탭에 용어집 없음');
+  assert.ok(!/bg-blue-50|bg-amber-50|bg-emerald-50|sm:grid-cols-4/.test(guideHtml), 'v0.8.9b B: 안내 탭 색 카드·4칸 격자 없음');
   assert.ok(/data-wprof="value"/.test(html) && /data-wprof="growth"/.test(html) && /data-wprof="garp"/.test(html) && /pick-custom-weights/.test(html), '6종 가중치 정렬+직접조절');
   assert.ok(/hp-sec-cmp-tbody/.test(html) && /DATA\.sectorStatsKR = sc\.sectorStatsKR/.test(html) && /qualAutoTimer/.test(html), '섹터 참고치 비교·sectorStats 수정·AI 자동실행');
   assert.ok(/detail-quant-summary/.test(html) && /btn-gen-qual-fast/.test(html) && /btn-gen-qual-deep/.test(html), '정량 1줄 요약 + 2단 AI 버튼');

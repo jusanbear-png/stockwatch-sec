@@ -75,6 +75,36 @@ class Core(unittest.TestCase):
         subs, judged, ok, tot = S.total(J, 'general')
         self.assertTrue(ok); self.assertEqual(tot, 10); self.assertEqual(judged, 10)   # v0.7.3: 10점 만점
 
+    def test_stale_equity_not_used(self):
+        """v0.8.9h: 자기자본 태그가 옛날에 멈추면(예: 2019년) 그 값으로 ROE·PBR을 만들지 않는다"""
+        cf = make_cf()
+        eqs = cf['facts']['us-gaap']['StockholdersEquity']['units']['USD']
+        cf['facts']['us-gaap']['StockholdersEquity']['units']['USD'] = [x for x in eqs if x['end'] <= '2019-12-31']
+        m = S.company_metrics(cf, {'price': 30, 'yearend': {}, 'months': 10})
+        self.assertIsNone(m['eq_now']); self.assertIsNone(m['roe']); self.assertIsNone(m['pbr_now'])
+        self.assertEqual(m['eq_stale'], '2019-12-31')
+        self.assertEqual(m['bs_date'], '2026-09-30')
+        self.assertEqual(m['cash_now'], 400)
+
+    def test_equity_fallback_tag(self):
+        """v0.8.9h: StockholdersEquity가 없으면 총자본(비지배 포함) 태그로 이어 쓴다"""
+        cf = make_cf()
+        g = cf['facts']['us-gaap']
+        eqs = g.pop('StockholdersEquity')['units']['USD']
+        g['StockholdersEquity'] = {'units': {'USD': [x for x in eqs if x['end'] <= '2019-12-31']}}
+        g['StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest'] = {'units': {'USD': [x for x in eqs if x['end'] > '2019-12-31']}}
+        m = S.company_metrics(cf, {'price': 30, 'yearend': {}, 'months': 10})
+        self.assertEqual(m['eq_now'], 2000); self.assertNotIn('eq_stale', m)
+
+    def test_reit_like(self):
+        cf = make_cf()
+        g = cf['facts']['us-gaap']
+        g['Assets'] = {'units': {'USD': [fact(None, '2026-09-30', 1000, '10-Q')]}}
+        g['RealEstateInvestmentPropertyNet'] = {'units': {'USD': [fact(None, '2026-09-30', 700, '10-Q')]}}
+        self.assertTrue(S.reit_like(cf, '2026-09-30'))
+        g['RealEstateInvestmentPropertyNet'] = {'units': {'USD': [fact(None, '2026-09-30', 100, '10-Q')]}}
+        self.assertFalse(S.reit_like(cf, '2026-09-30'))
+
     def test_shares_fallback(self):
         cf = make_cf(); del cf['facts']['dei']['EntityCommonStockSharesOutstanding']
         cf['facts']['us-gaap']['WeightedAverageNumberOfSharesOutstandingBasic'] = {'units': {'shares': [

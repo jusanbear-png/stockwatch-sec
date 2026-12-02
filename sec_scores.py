@@ -300,7 +300,8 @@ C = {
     'div': ['PaymentsOfDividendsCommonStock', 'PaymentsOfDividends'],
     'bb': ['PaymentsForRepurchaseOfCommonStock'],
     'iss': ['ProceedsFromIssuanceOfCommonStock', 'ProceedsFromStockOptionsExercised'],
-    'eqp': ['StockholdersEquity'],
+    # v0.8.9h: 'StockholdersEquity'를 어느 해부터 안 쓰는 회사(예: 총자본 태그로 바꾼 회사)가 있어 대체 태그를 둔다(같은 날짜는 앞 태그 우선)
+    'eqp': ['StockholdersEquity', 'StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest'],
     'cash': ['CashAndCashEquivalentsAtCarryingValue', 'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents', 'Cash'],
 }
 DEBT_LT = ['LongTermDebt', 'LongTermDebtAndCapitalLeaseObligations']
@@ -382,9 +383,18 @@ def company_metrics(cf, px):
     da = ttm_series(D['da'], fys)[0]
     m['da_ttm'] = da
     e_end, eq = latest_instant(I['eqp'])
+    # v0.8.9h: 최근 재무 기간 끝(사업연도·분기 누적의 가장 늦은 끝날짜)보다 자기자본 날짜가 100일 넘게 오래되면
+    # 그 자기자본으로 ROE·PBR·순차입금을 만들지 않는다(예: 2011년 자기자본으로 2026년 ROE를 계산하던 문제).
+    ends = [e for (_s, e) in list(D['nip'].keys()) + list(D['rev'].keys())]
+    ref = max([fys[0]] + ends) if ends else fys[0]
+    m['period_end'] = ref
+    if e_end and days(e_end, ref) > 100:
+        m['eq_stale'] = e_end
+        eq = None
+        e_end = ref
     m['bs_date'] = e_end
     m['eq_now'] = eq
-    m['cash_now'] = instant_at(I['cash'], e_end) if e_end else None
+    m['cash_now'] = instant_at(I['cash'], e_end, tol=40) if e_end else None
     debt, tagged = debt_at(cf, e_end) if e_end else (None, False)
     m['debt_now'] = debt if (tagged or eq is not None) else None
     m['roe'] = m['ni_ttm'] / eq if (m['ni_ttm'] is not None and eq and eq > 0) else None
@@ -595,6 +605,14 @@ def is_financial(sic):
         return False
     return 6000 <= s <= 6499
 
+def reit_like(cf, date):
+    """v0.8.9h: 업종 코드가 6798(리츠)이 아니어도(예: 65xx 부동산) 투자부동산이 총자산의 50% 이상이면 리츠로 본다(추정 규칙)."""
+    if not date:
+        return False
+    rp = instant_at(instants(cf, ['RealEstateInvestmentPropertyNet', 'RealEstateInvestmentPropertyAtCost']), date, tol=40)
+    at = instant_at(instants(cf, ['Assets']), date, tol=40)
+    return bool(rp and at and at > 0 and rp / at >= 0.5)
+
 def exclude_reason(sec_row, nt, sic, forms):
     """sec_row: (cik, name, ticker, exchange), nt: Nasdaq Trader 행(dict) 또는 None"""
     name = sec_row[1] or ''
@@ -747,6 +765,8 @@ def main():
             if px and t in (cfg.get('share_basis') or {}):       # v0.7.3 종류주 예외(BRK-B 등): 주식 수 출처·배수 지정
                 px = dict(px, share_basis=cfg['share_basis'][t])
             m = company_metrics(cf, px)
+            if not is_must and str(sic)[:2] in ('65', '67') and reit_like(cf, m.get('bs_date')):
+                uni_rows.append(['US', t, name, cik, ex, fl or '', '', '제외', 'Y', '리츠(투자부동산 50% 이상)', '', today]); continue
             if m.get('mcap') and fl and not (0.4 <= m['mcap'] / fl <= 25):     # 종류주 가격·주식 수가 안 맞으면(예: BRK) 밸류 칸 N/A
                 for k in ('per_now', 'pbr_now', 'per_pct', 'pbr_pct', 'mcap'):
                     m[k] = None
@@ -842,6 +862,7 @@ def main():
         notes = []
         if not r['px']: notes.append('가격 못 받음(PER·PBR N/A)')
         if m.get('val_note'): notes.append(m['val_note'])
+        if m.get('eq_stale'): notes.append('자기자본 자료가 ' + m['eq_stale'] + '에서 멈춤 → ROE·PBR N/A')
         if m.get('shares_src') == 'wavg' and m.get('mcap'): notes.append('주식 수는 가중평균 기본주식수(대용)')
         rep = (m.get('bs_date') or '') + ' 기준(최근 10-K/10-Q)'
         out.append(['US', t, name, r['sic'][:2], '금융' if r['fin'] else '일반', status, tot if (tot is not None and r['listed_1y'] is not False) else '', r.get('rank_pct', ''), r.get('sector_rank', ''),

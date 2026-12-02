@@ -212,4 +212,22 @@ class V074(unittest.TestCase):
         sf, filled = S.fill_na({'P1': 1, 'P2': 'N/A', 'Q2': 'N/A'}, lambda k: 0.6 if k == 'P2' else None)
         self.assertEqual(filled, ['P2']); self.assertEqual(sf['P2'], 0.6); self.assertEqual(sf['Q2'], 'N/A')
     def test_head_len(self):
-        self.assertEqual(len(S.SCORE_HEAD), 61)
+        self.assertEqual(len(S.SCORE_HEAD), 65)
+
+class V089i(unittest.TestCase):
+    def test_value_both(self):
+        self.assertEqual(S.judge_value(0.1, 15, 10, 0.3), 0)      # 자기 과거는 싸도 업종보다 비싸면 0
+        self.assertEqual(S.judge_value(0.1, 9, 10, 0.3), 1)
+        self.assertEqual(S.judge_value(None, 8, 10, 0.3), 1)      # 과거 표본 없으면 업종 15% 할인 보조 기준
+        self.assertEqual(S.judge_value(None, None, None, 0.3), 'N/A')
+        self.assertAlmostEqual(S.score_value(0.1, 15, 10, 0.3, 0.8), 0.0)
+    def test_flags(self):
+        f = S.flags_of({'ni_ttm': 120, 'oi_ttm': 100, 'per_pct': 0.1, 'pbr_pct': 0.8, 'roe': 0.3, 'roa': 0.02}, 0.1, 0.05, False)
+        self.assertEqual(f, ['영업외이익', '이익정점의심', '레버리지ROE'])
+        self.assertEqual(S.flags_of({'ni_ttm': 120, 'oi_ttm': 100}, 0.1, 0.05, True), [])   # 금융은 영업외이익·레버리지 배지 없음
+    def test_ev_ebit_and_div_per(self):
+        cf = make_cf()
+        ye = {'%d-12' % y: 20 * 100 * (1 + 0.1 * (y - 2016)) / 10 for y in range(2016, 2026)}
+        m = S.company_metrics(cf, {'price': 30, 'yearend': ye, 'months': 130})
+        self.assertAlmostEqual(m['ev_ebit'], (300 + (50 - 400)) / m['oi_ttm'])
+        self.assertAlmostEqual(m['div_per'], 300 / (40 * 1.9))

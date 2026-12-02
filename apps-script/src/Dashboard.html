@@ -235,7 +235,7 @@
 
       <div id="detail-split3-wrap" class="hidden"></div>
 
-      <div id="detail-kv" class="grid grid-cols-2 sm:grid-cols-5 gap-3"></div>
+      <div id="detail-kv" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3"></div>
 
       <!-- 정량 분석: 상단 1줄 요약 + 5분류 가로 게이지 + 5년 가치밴드 + 조건별 근거 -->
       <div class="card p-4 sm:p-5 space-y-4">
@@ -677,7 +677,7 @@
               </ul>
             </li>
             <li>
-              <strong class="text-stone-900">③ 재무 점수:</strong> 10점 만점(금융업 4점), 5개 분류 × 2점. 공시가 없는 칸은 0점으로 두지 않고 같은 업종 중앙값으로 채운 뒤 &ldquo;채움 n개&rdquo;로 표시해요. 계산된 조건 수가 7개 미만이면 순위에서 빠져요.
+              <strong class="text-stone-900">③ 재무 점수:</strong> 10점 만점(금융업 4점), 5개 분류 × 2점. 공시가 없는 칸은 0점으로 두지 않고 같은 업종 중앙값으로 채운 뒤 &ldquo;채움 n개&rdquo;로 표시해요(2개 이상이면 &ldquo;추정 점수&rdquo; 배지). 계산된 조건 수가 7개 미만이면 순위에서 빠져요. 저평가는 자기 과거 PER·PBR 위치와 같은 업종 중앙값을 둘 다 보고 낮은 쪽 점수를 써요(둘 다 싸야 만점). 종목 이름 옆 &ldquo;영업외 이익 큼·이익 정점 의심·레버리지 ROE&rdquo; 배지는 점수에 넣지 않는 점검 표시예요.
             </li>
             <li>
               <strong class="text-stone-900">④ 내 규칙 점검:</strong> 내가 정한 종목당 최대 금액·손절 시 자산 타격 한도와 지금 상태를 비교하기만 해요.
@@ -761,13 +761,13 @@
       c_Q2: 'Q2 (순차입금): 순차입금 ÷ EBITDA: 순현금이거나 1배 이하 1점 → 5배 이상 0점, 그 사이는 비례. 빚이 있는데 영업적자면 0점',
       c_G1: 'G1 (매출 3년): 3년 매출 연평균 성장률 ÷ 10% (10% 이상이면 1점, 역성장이면 0점)',
       c_G2: 'G2 (매출 가속): 최근 4분기 매출이 늘면 0.5점, 성장이 이전보다 빨라지면 최대 1점까지 가산',
-      c_V1: 'V1 (PER 위치): 지금 PER이 자기 과거 값 중 하위 30% 이내면 1점 → 80% 이상이면 0점, 그 사이는 비례. 과거 값이 부족하면 같은 업종 중앙값과 비교',
-      c_V2: 'V2 (PBR 위치): 지금 PBR이 자기 과거 값 중 하위 30% 이내면 1점 → 80% 이상이면 0점, 그 사이는 비례. 과거 값이 부족하면 같은 업종 중앙값과 비교',
+      c_V1: 'V1 (PER 위치): 자기 과거 PER 중 위치(하위 30% 이내 1점 → 80% 이상 0점)와 같은 업종 중앙값 대비(0.8배 이하 1점 → 1.2배 이상 0점)를 둘 다 보고 낮은 쪽 점수를 써요. 둘 다 싸야 만점이에요. 과거 값이 모자라면 업종 비교만 써요',
+      c_V2: 'V2 (PBR 위치): 자기 과거 PBR 중 위치와 같은 업종 중앙값 대비를 둘 다 보고 낮은 쪽 점수를 써요(V1과 같은 방식). 둘 다 싸야 만점이에요',
       c_S1: 'S1 (주주환원율): (배당 + 자사주 매입) ÷ 순이익 ÷ 40% (40% 이상이면 1점)',
       c_S2: 'S2 (환원 추세): 최근 3년 중 주주환원이 전년보다 유지·증가한 구간 수 ÷ 2',
       c_F1: 'F1 (금융 3년 흑자): 최근 3년 중 흑자 연도 수 ÷ 3 (P1과 같은 계산)',
       c_F2: 'F2 (금융 ROE 업종 비교): ROE ÷ 같은 업종 ROE 중앙값 (P2와 같은 계산)',
-      c_F3: 'F3 (금융 PBR 위치): 지금 PBR의 자기 과거 대비 위치 (V2와 같은 계산)',
+      c_F3: 'F3 (금융 PBR 위치): 자기 과거·업종 중앙값 대비 PBR 위치 (V2와 같은 계산)',
       c_F4: 'F4 (금융 주주환원): (배당 + 자사주 매입) ÷ 순이익 ÷ 40% (S1과 같은 계산)',
       tip_3split: '평단 대비 −20% 이상 하락한 구간이에요. 원인을 ① 거시·시장 동반 하락 ② 일시적 업황 둔화 ③ 기업 본질(해자·재무) 훼손으로 3분해해 재점검해요.\n눌러서 점검 결과 보기',
       tip_peak: 'PER은 과거 하위(≤30%)인데 PBR은 상위(≥70%)인 구간이에요. 경기민감·사이클 업종에서 일시적 이익 정점(고점 착시)이 아닌지 분기 실적 추세를 점검해요.',
@@ -812,17 +812,19 @@
       b_rep: '점수 계산에 쓴 가장 최근 정기보고서예요.',
       b_dartsec: '한국 금감원 전자공시(DART) / 미국 증권거래위원회(SEC) 공시예요.',
       b_mktgap200: '지수가 200일 평균보다 몇 % 위·아래인지예요.',
-      b_valcat: '자기 과거 PER·PBR 대비 위치예요.',
+      b_valcat: '자기 과거 PER·PBR 대비 위치와 같은 업종 중앙값 대비를 함께 봐요. 둘 다 싸야 높은 점수예요.',
+      b_evebit: '(시가총액 + 순차입금 + 비지배지분) ÷ 최근 4분기 영업이익. 영업 밖 이익(평가이익 등)에 덜 흔들리는 배수예요. 미국은 비지배지분을 넣지 않아요. 점수에는 쓰지 않는 참고값이에요.',
+      b_divper: '체감 PER = 시가총액 ÷ 최근 사업연도 배당 총액. 배당만으로 본전을 찾는 데 몇 년이 걸리는지 보는 값이에요(엉드루 R010). 배당이 없으면 N/A. 점수에는 쓰지 않아요.',
       b_brief: 'AI가 공개 정보로 쓴 한 줄 소개예요. 틀릴 수 있어요.'
     };
     let DATA = null;
     const WEIGHT_PROFILES = {
       balanced: { label: '기본 균형', w: [1, 1, 1, 1, 1], desc: '5개 분류 동일 비중(20%씩) · 표준 10점 만점 점수 기준 정렬' },
-      value:    { label: '가치·저평가', w: [25, 20, 5, 35, 15], desc: '저평가(과거 대비) 35% · 수익성 25% · 이익의 질 20% · 주주환원 15% · 성장 5%' },
-      growth:   { label: '성장·모멘텀', w: [30, 20, 35, 10, 5], desc: '성장성 35% · 수익성 30% · 이익의 질 20% · 저평가(과거 대비) 10% · 주주환원 5%' },
-      garp:     { label: 'GARP (합리적 성장)', w: [24, 15, 28, 28, 5], desc: '성장성 28% · 저평가(과거 대비) 28% · 수익성 24% · 이익의 질 15% · 주주환원 5%' },
-      quality:  { label: '퀄리티·방어', w: [30, 35, 5, 15, 15], desc: '이익의 질 35% · 수익성 30% · 저평가(과거 대비) 15% · 주주환원 15% · 성장 5%' },
-      dividend: { label: '배당·주주환원', w: [20, 25, 0, 15, 40], desc: '주주환원 40% · 이익의 질 25% · 수익성 20% · 저평가(과거 대비) 15% · 성장 0%' }
+      value:    { label: '가치·저평가', w: [25, 20, 5, 35, 15], desc: '저평가(과거·업종) 35% · 수익성 25% · 이익의 질 20% · 주주환원 15% · 성장 5%' },
+      growth:   { label: '성장·모멘텀', w: [30, 20, 35, 10, 5], desc: '성장성 35% · 수익성 30% · 이익의 질 20% · 저평가(과거·업종) 10% · 주주환원 5%' },
+      garp:     { label: 'GARP (합리적 성장)', w: [24, 15, 28, 28, 5], desc: '성장성 28% · 저평가(과거·업종) 28% · 수익성 24% · 이익의 질 15% · 주주환원 5%' },
+      quality:  { label: '퀄리티·방어', w: [30, 35, 5, 15, 15], desc: '이익의 질 35% · 수익성 30% · 저평가(과거·업종) 15% · 주주환원 15% · 성장 5%' },
+      dividend: { label: '배당·주주환원', w: [20, 25, 0, 15, 40], desc: '주주환원 40% · 이익의 질 25% · 수익성 20% · 저평가(과거·업종) 15% · 성장 0%' }
     };
     const state = {
       tab:'home', market:'KR', type:'일반', major:'', status:'순위', wprof:'balanced',
@@ -1083,7 +1085,7 @@
       if (wNoteEl) {
         if (state.wprof === 'custom') {
           const cw = state.customW, sumW = cw.reduce((a, b) => a + b, 0) || 1;
-          wNoteEl.textContent = '직접 가중치 · 수익성 ' + Math.round(cw[0]/sumW*100) + '% · 이익의 질 ' + Math.round(cw[1]/sumW*100) + '% · 성장성 ' + Math.round(cw[2]/sumW*100) + '% · 저평가(과거 대비) ' + Math.round(cw[3]/sumW*100) + '% · 주주환원 ' + Math.round(cw[4]/sumW*100) + '%';
+          wNoteEl.textContent = '직접 가중치 · 수익성 ' + Math.round(cw[0]/sumW*100) + '% · 이익의 질 ' + Math.round(cw[1]/sumW*100) + '% · 성장성 ' + Math.round(cw[2]/sumW*100) + '% · 저평가(과거·업종) ' + Math.round(cw[3]/sumW*100) + '% · 주주환원 ' + Math.round(cw[4]/sumW*100) + '%';
         } else {
           wNoteEl.textContent = (WEIGHT_PROFILES[state.wprof] || WEIGHT_PROFILES.balanced).desc;
         }
@@ -1108,8 +1110,8 @@
       const isFin = state.type === '금융';
       const maxS = isFin ? 4 : 10;
       const catCols = isFin
-        ? [['수익성', 'sub_profit', 2, ''], ['저평가(과거 대비)', 'sub_value', 1, 'b_valcat'], ['주주환원', 'sub_return', 1, 'b_shr']]
-        : [['수익성', 'sub_profit', 2, ''], ['이익의 질', 'sub_quality', 2, 'b_ocf'], ['성장성', 'sub_growth', 2, 'b_cagr'], ['저평가(과거 대비)', 'sub_value', 2, 'b_valcat'], ['주주환원', 'sub_return', 2, 'b_shr']];
+        ? [['수익성', 'sub_profit', 2, ''], ['저평가(과거·업종)', 'sub_value', 1, 'b_valcat'], ['주주환원', 'sub_return', 1, 'b_shr']]
+        : [['수익성', 'sub_profit', 2, ''], ['이익의 질', 'sub_quality', 2, 'b_ocf'], ['성장성', 'sub_growth', 2, 'b_cagr'], ['저평가(과거·업종)', 'sub_value', 2, 'b_valcat'], ['주주환원', 'sub_return', 2, 'b_shr']];
 
       document.getElementById('pick-thead').innerHTML = '<tr class="text-xs text-stone-500 text-left">' +
         '<th class="py-2.5 pl-3 pr-1 text-center w-9">★</th>' +
@@ -1126,14 +1128,14 @@
         const watched = isWatched(key);
         const naArr = Array.isArray(s.na_filled) ? s.na_filled : [];
         const naCnt = naArr.length;
-        const fillBadge = naCnt ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] text-amber-800" data-tip="동종 중앙값으로 채운 조건: ' + escHtml(naArr.join(', ')) + '">채움 ' + naCnt + '</span>' : '';
+        const fillBadge = naCnt ? '<span class="ml-1 px-1.5 py-0.5 rounded border text-[10px] whitespace-nowrap tip-trigger ' + (naCnt >= 2 ? 'bg-stone-100 border-stone-400 text-stone-800' : 'bg-amber-50 border-amber-200 text-amber-800') + '" data-tip="동종 중앙값으로 채운 조건: ' + escHtml(naArr.join(', ')) + (naCnt >= 2 ? ' — 2개 이상이라 추정 점수예요. 순위를 그대로 믿지 마세요.' : '') + '">채움 ' + naCnt + (naCnt >= 2 ? ' · 추정' : '') + '</span>' : '';
         const wScore = calcWeightedScore(s);
         const dispScore = isWeighted ? wScore : s.total;
         const tone = isNum(dispScore) && dispScore / maxS >= 0.7 ? 'ok' : 'neutral';
         const rawSub = (isWeighted && isNum(s.total)) ? '<span class="ml-1 text-[10px] text-stone-400">원 ' + fmtFix(s.total, 1) + '</span>' : '';
         return '<tr class="hover:bg-[#faf9f7]">' +
           '<td class="py-2 pl-3 pr-1 text-center"><button type="button" class="star-btn" data-star-mkt="' + escHtml(s.market) + '" data-star-code="' + escHtml(s.code) + '" data-star-name="' + escHtml(s.name) + '">' + starSvg(watched) + '</button></td>' +
-          '<td class="py-2.5 px-2 font-medium text-stone-900 whitespace-nowrap cursor-pointer sticky-col" data-open-detail="' + escHtml(key) + '"><span class="underline decoration-stone-300 underline-offset-4">' + escHtml(s.name) + '</span> <span class="text-[11px] text-stone-400">' + escHtml(s.code) + '</span></td>' +
+          '<td class="py-2.5 px-2 font-medium text-stone-900 whitespace-normal sm:whitespace-nowrap min-w-[8rem] max-w-[10rem] sm:max-w-none break-words leading-snug cursor-pointer sticky-col" data-open-detail="' + escHtml(key) + '"><span class="underline decoration-stone-300 underline-offset-4">' + escHtml(s.name) + '</span> <span class="text-[11px] text-stone-400">' + escHtml(s.code) + '</span>' + ((s.flags || []).filter((f) => f !== '추정점수').length ? '<span class="block sm:inline sm:ml-1 mt-0.5 sm:mt-0">' + flagBadgesHtml(s.flags.filter((f) => f !== '추정점수'), true) + '</span>' : '') + '</td>' +
           '<td class="py-2.5 px-2 whitespace-nowrap"><span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold border ' + toneClasses(tone) + '">' + fmtFix(dispScore, 1) + '</span>' + rawSub + fillBadge + '</td>' +
           '<td class="py-2.5 px-1.5 text-right text-xs text-stone-600 whitespace-nowrap">' + fmtFix(s.total_known, 1) + '</td>' +
           catCols.map(([, k, mx]) => '<td class="py-2.5 px-1.5 text-right text-xs whitespace-nowrap"><span class="inline-block px-1.5 py-0.5 rounded ' + heatCls(s[k], mx) + '">' + fmtFix(s[k], 1) + '</span></td>').join('') +
@@ -1441,6 +1443,17 @@
       bindTooltips(); bindGoto();
     }
 
+    // v0.8.9i 점검 배지 — 점수에는 넣지 않고 표시만(기준은 해석)
+    const FLAG_META = {
+      '영업외이익': { label: '영업외 이익 큼', cls: 'bg-amber-50 border-amber-300 text-amber-900', tip: '최근 4분기 순이익이 영업이익보다 커요. 평가이익·처분이익처럼 영업 밖 이익이 섞였을 수 있어 PER이 실제보다 싸 보일 수 있어요. EV/EBIT도 같이 보세요(엉드루 R012, 기준은 해석).' },
+      '이익정점의심': { label: '이익 정점 의심', cls: 'bg-orange-50 border-orange-300 text-orange-900', tip: 'PER은 자기 과거 대비 싼데 PBR은 비싼 편이에요. ROE(=PBR÷PER)가 과거 최고 수준이라는 뜻이라, 경기민감주라면 이익 정점일 수 있어요(엉드루 R009, 하위·상위 30% 기준은 해석).' },
+      '레버리지ROE': { label: '레버리지 ROE', cls: 'bg-violet-50 border-violet-300 text-violet-900', tip: 'ROE는 업종 기준 이상인데 ROA(총자산 대비 이익)는 업종 중앙값보다 낮아요. 높은 ROE가 빚이나 작은 자기자본에서 나왔을 수 있어요(엉드루 R011, 기준은 해석).' },
+      '추정점수': { label: '추정 점수', cls: 'bg-stone-100 border-stone-300 text-stone-700', tip: '조건 2개 이상을 같은 업종 중앙값으로 채운 점수예요. 실제와 차이가 클 수 있어 순위를 그대로 믿지 마세요.' }
+    };
+    function flagBadgesHtml(flags, small) {
+      return (flags || []).filter((f) => FLAG_META[f]).map((f) => '<span class="' + (small ? 'px-1 py-0 text-[10px]' : 'px-2 py-0.5 text-xs') + ' rounded-full font-medium border whitespace-nowrap tip-trigger ' + FLAG_META[f].cls + '" data-tip="' + escHtml(FLAG_META[f].tip) + '">' + FLAG_META[f].label + '</span>').join(' ');
+    }
+
     function renderDetail() {
       let s = findScore(state.detailKey);
       if (!s && state.detailKey) {
@@ -1481,14 +1494,16 @@
       document.getElementById('detail-fill-badge').innerHTML = s.notScored
         ? '<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-stone-100 border border-stone-300 text-stone-700 tip-trigger" data-tip="재무 점수 표(한국 401·미국 988종목)에 없는 종목이에요(ETF·목록 밖). 아래 재무 칸은 N/A가 정상이고, 손절·3분해·기술적 분석은 그대로 볼 수 있어요.">재무 점수 대상 아님</span>'
         : naCnt
-        ? '<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 border border-amber-200 text-amber-900 tip-trigger" data-tip="공시 자료가 없는 조건(' + escHtml(naArr.join(', ')) + ')은 0점 대신 같은 업종 중앙값으로 채워 총점을 계산했어요.">중앙값 채움 ' + naCnt + '개</span>'
+        ? '<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 border border-amber-200 text-amber-900 tip-trigger" data-tip="공시 자료가 없는 조건(' + escHtml(naArr.join(', ')) + ')은 0점 대신 같은 업종 중앙값으로 채워 총점을 계산했어요.">중앙값 채움 ' + naCnt + '개' + (naCnt >= 2 ? ' · 추정 점수' : '') + '</span>'
         : '<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-50 border border-emerald-200 text-emerald-800 tip-trigger" data-tip="all_known">전체 지표 확인됨</span>';
+      if (!s.notScored && (s.flags || []).length) document.getElementById('detail-fill-badge').innerHTML += ' ' + flagBadgesHtml(s.flags.filter((f) => f !== '추정점수'), false);   // 추정 점수는 '중앙값 채움 n개' 배지가 이미 보여 줌
       document.getElementById('detail-take').innerHTML = '<span class="tip-trigger" data-tip="업종 코드: ' + escHtml(s.sector || 'N/A') + '">' + escHtml(s.major || '기타') + '</span> · <span class="tip-trigger" data-tip="b_known">확정</span> ' + fmtFix(s.total_known, 1) + ' / <span class="tip-trigger" data-tip="b_max">상한</span> ' + fmtFix(s.total_max, 1) + ' · <span class="whitespace-nowrap">기준일 ' + escHtml(s.mcap_asof || 'N/A') + '</span>';
       document.getElementById('detail-live-note').classList.add('hidden');
       const briefEl = document.getElementById('detail-brief');
       const showBrief = (b) => {
         if (!briefEl) return;
-        if (!b || !b.brief) { briefEl.classList.add('hidden'); briefEl.innerHTML = ''; return; }
+        // 업종명 대체(source 'sector')는 바로 아래 업종 줄과 겹쳐서 숨긴다(v0.8.9i)
+        if (!b || !b.brief || b.source === 'sector') { briefEl.classList.add('hidden'); briefEl.innerHTML = ''; return; }
         const srcTag = b.source === 'manual'
           ? ' <span class="ml-1 text-[10px] text-stone-400">· 직접 작성</span>'
           : (b.source === 'ai' ? ' <span class="ml-1 text-[10px] text-stone-400 tip-trigger" data-tip="b_brief">· AI 작성</span>' : '');
@@ -1517,21 +1532,22 @@
         ['순이익 (<span class="tip-trigger" data-tip="b_ttm">최근 4분기</span>)', fmtBig(s.market, s.ni_ttm), 'border-l-stone-300'],
         ['<span class="tip-trigger" data-tip="b_per">PER</span> (시트 기준)', fmtFix(s.per_now, 1, '배'), 'border-l-blue-400'],
         ['<span class="tip-trigger" data-tip="b_pbr">PBR</span> (시트 기준)', fmtFix(s.pbr_now, 2, '배'), 'border-l-blue-400'],
-        ['<span class="tip-trigger" data-tip="b_roe">ROE</span> / <span class="tip-trigger" data-tip="b_shr">주주환원율</span>', fmtPct100(s.roe) + ' / ' + fmtPct100(s.shr), 'border-l-emerald-400']
+        ['<span class="tip-trigger" data-tip="b_roe">ROE</span> / <span class="tip-trigger" data-tip="b_shr">주주환원율</span>', fmtPct100(s.roe) + ' / ' + fmtPct100(s.shr), 'border-l-emerald-400'],
+        ['<span class="tip-trigger" data-tip="b_evebit">EV/EBIT</span> / <span class="tip-trigger" data-tip="b_divper">체감 PER</span>', (isFin ? 'N/A(금융업)' : fmtFix(s.ev_ebit, 1, '배')) + ' / ' + fmtFix(s.div_per, 1, '배'), 'border-l-stone-300']
       ].map(([l, v, b]) => '<div class="card p-3.5 border-l-4 ' + b + '"><div class="text-xs text-stone-500">' + l + '</div><div class="text-base font-semibold tnum mt-1 text-stone-900">' + v + '</div></div>').join('');
 
       // 5분류 가로 게이지 바 + 각 분류별 소속 조건(P1~S2 / F1~F4) 통합
       const cats = isFin
         ? [
             ['수익성', s.sub_profit, 2, 'ROE ' + fmtPct100(s.roe), [['F1','3년 흑자'],['F2','ROE 업종 비교']]],
-            ['저평가(과거 대비)', s.sub_value, 1, 'PBR ' + fmtFix(s.pbr_now, 2, '배'), [['F3','PBR 위치']]],
+            ['저평가(과거·업종)', s.sub_value, 1, 'PBR ' + fmtFix(s.pbr_now, 2, '배'), [['F3','PBR 위치']]],
             ['주주환원', s.sub_return, 1, '환원율 ' + fmtPct100(s.shr), [['F4','주주환원']]]
           ]
         : [
             ['수익성', s.sub_profit, 2, 'ROE ' + fmtPct100(s.roe), [['P1','3년 흑자'],['P2','ROE 업종 비교']]],
             ['이익의 질', s.sub_quality, 2, ((isNum(s.netdebt_ebitda) && s.netdebt_ebitda <= 0) || (s.netdebt_ebitda === null && s.s && s.s.Q2 === 1)) ? '순현금(빚보다 현금이 많음)' : ('순차입금/EBITDA ' + fmtFix(s.netdebt_ebitda, 2, '배')), [['Q1','현금/순이익'],['Q2','순차입금']]],
             ['성장성', s.sub_growth, 2, '보고서 기준 ' + (s.latest_report || 'N/A'), [['G1','매출 3년'],['G2','매출 가속']]],
-            ['저평가(과거 대비)', s.sub_value, 2, 'PER ' + fmtFix(s.per_now, 1, '배') + ' · PBR ' + fmtFix(s.pbr_now, 2, '배'), [['V1','PER 위치'],['V2','PBR 위치']]],
+            ['저평가(과거·업종)', s.sub_value, 2, 'PER ' + fmtFix(s.per_now, 1, '배') + ' · PBR ' + fmtFix(s.pbr_now, 2, '배'), [['V1','PER 위치'],['V2','PBR 위치']]],
             ['주주환원', s.sub_return, 2, '주주환원율 ' + fmtPct100(s.shr), [['S1','주주환원율'],['S2','환원 추세']]]
           ];
       // ① 정량 분석 상단 1줄 요약 + 사이클 이익 정점 경계(W006)

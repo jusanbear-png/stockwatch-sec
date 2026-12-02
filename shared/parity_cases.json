@@ -160,6 +160,46 @@
         "S1": 1,
         "S2": 1
       }
+    },
+    {
+      "name": "v0.8.9i 자기 과거는 싸지만 업종보다 비쌈",
+      "sector_roe": 0.12,
+      "sec_per": 10,
+      "sec_pbr": 1.0,
+      "m": {
+        "ni": [
+          10,
+          -5,
+          10
+        ],
+        "roe": 0.06,
+        "cfo_years": 5,
+        "cfo_sum": 80,
+        "ni_sum": 100,
+        "netdebt": 30,
+        "oi_ttm": 10,
+        "ebitda": 10,
+        "rev3": [
+          133.1,
+          100
+        ],
+        "rev_ttm": 110,
+        "rev_ttm1": 100,
+        "rev_ttm2": 95,
+        "per_pct": 0.1,
+        "pbr_pct": 0.1,
+        "per_now": 15,
+        "pbr_now": 1.0,
+        "ret": [
+          4,
+          4,
+          2
+        ]
+      },
+      "expect": {
+        "V1": 0,
+        "V2": 0.5
+      }
     }
   ]
 }

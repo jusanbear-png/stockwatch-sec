@@ -1045,5 +1045,16 @@ t('v0.8.9d 화면: 보유 추가 버튼·매수일 칸·매도 마감 창·금�
   assert.ok(!('qty' in lk) && !('buy_price' in lk), '조회 결과에 금액 없음');
 });
 
+t('v0.8.9i 점수 행: 새 열(EV/EBIT·체감 PER·ROA·배지) 전달·옛 시트 호환', () => {
+  const a = vm.runInContext("compactScoreRow_({market:'KR', code:'5930', name:'삼성전자', total:8, ev_ebit:'7.1', div_per:'N/A', roa:'0.08', flags:'영업외이익,추정점수'}, 'KR')", ctx);
+  assert.strictEqual(a.ev_ebit, 7.1); assert.strictEqual(a.div_per, null); assert.strictEqual(a.roa, 0.08);
+  assert.strictEqual(JSON.stringify(a.flags), JSON.stringify(['영업외이익', '추정점수']));
+  const b = vm.runInContext("compactScoreRow_({market:'US', code:'msft', name:'MS', total:9}, 'US')", ctx);
+  assert.strictEqual(b.ev_ebit, null); assert.strictEqual(b.flags.length, 0, '옛 시트(새 열 없음)는 배지 없음');
+  const html = fs.readFileSync(__dirname + '/../src/Dashboard.html', 'utf8');
+  assert.ok(!/저평가\(과거 대비\)/.test(html), '옛 저평가 표기 남지 않음');
+  ['영업외이익', '이익정점의심', '레버리지ROE', '추정점수'].forEach((k) => assert.ok(html.indexOf("'" + k + "': {") >= 0, k + ' 배지 설명'));
+});
+
 console.log('webapp ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

@@ -206,7 +206,10 @@ function compactScoreRow_(r, market) {
     netdebt_ebitda: numOrNull_(r.netdebt_ebitda), shr: numOrNull_(r.shr),
     rev_ttm: numOrNull_(r.rev_ttm), ni_ttm: numOrNull_(r.ni_ttm),
     fs_div: String(r.fs_div || ''), latest_report: String(r.latest_report || ''),
-    mcap_asof: fmtDate_(r.mcap_asof), badge: String(r.badge || ''), note: String(r.note || '')
+    mcap_asof: fmtDate_(r.mcap_asof), badge: String(r.badge || ''), note: String(r.note || ''),
+    // v0.8.9i: EV/EBIT·체감 PER·ROA·점검 배지(영업외이익·이익정점의심·레버리지ROE·추정점수)
+    ev_ebit: numOrNull_(r.ev_ebit), div_per: numOrNull_(r.div_per), roa: numOrNull_(r.roa),
+    flags: String(r.flags || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean)
   };
 }
 

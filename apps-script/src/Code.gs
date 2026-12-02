@@ -38,7 +38,7 @@
 // ============================================================
 
 var APP = {
-  VERSION: '0.8.9g',
+  VERSION: '0.8.9i',
   TZ: { KR: 'Asia/Seoul', US: 'America/New_York' },
   SESSION: { KR: { open: '09:00', close: '15:30' }, US: { open: '09:30', close: '16:00' } },
   SHEETS: {
@@ -58,7 +58,8 @@ var APP = {
       'P1_흑자3년', 'P2_ROE섹터이상', 'Q1_현금흐름≥순이익', 'Q2_순차입금EBITDA', 'G1_매출3년성장', 'G2_매출가속', 'V1_PER하위30', 'V2_PBR하위30', 'S1_주주환원40', 'S2_환원유지증가',
       'F1_흑자3년', 'F2_ROE업종이상', 'F3_PBR하위30', 'F4_주주환원40',
       'roe', 'per_now', 'pbr_now', 'per_pct', 'pbr_pct', 'netdebt_ebitda', 'shr', 'rev_ttm', 'ni_ttm', 'fs_div', 'latest_report', 'mcap_asof', 'sector_n', 'badge', 'note',
-      'total_known', 'total_max', 'na_filled', 's_P1', 's_P2', 's_Q1', 's_Q2', 's_G1', 's_G2', 's_V1', 's_V2', 's_S1', 's_S2', 's_F1', 's_F2', 's_F3', 's_F4'],
+      'total_known', 'total_max', 'na_filled', 's_P1', 's_P2', 's_Q1', 's_Q2', 's_G1', 's_G2', 's_V1', 's_V2', 's_S1', 's_S2', 's_F1', 's_F2', 's_F3', 's_F4',
+      'ev_ebit', 'div_per', 'roa', 'flags'],
     scores_history: ['snapshot_date', 'code', 'name', 'sector', 'type', 'status', 'total', 'total_known', 'total_max', 'na_filled', 'mcap_asof',
       's_P1', 's_P2', 's_Q1', 's_Q2', 's_G1', 's_G2', 's_V1', 's_V2', 's_S1', 's_S2', 's_F1', 's_F2', 's_F3', 's_F4'],
     qual: ['market', 'code', 'name', 'updated_at', 'rev_mix', 'moat_level', 'moat_tags', 'swot_s', 'swot_w', 'swot_o', 'swot_t', 'pre_mortem', 'source'],   // v0.8.9: 13번째 칸 source(맨 끝에만 추가 · 기존 12칸 위치 불변)

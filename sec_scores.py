@@ -24,7 +24,7 @@ SEC = 'https://data.sec.gov'
 UA_SEC = None
 LOG = []
 
-SCORING_VER = 'v0.7.6'   # 한국 Fund v0.7.6과 같은 연속 점수식(섹터 ROE·N/A 동종 중앙값)
+SCORING_VER = 'v0.8.9i'   # 한국 Fund v0.7.6과 같은 연속 점수식(섹터 ROE·N/A 동종 중앙값)
 
 def log(*a):
     s = ' '.join(str(x) for x in a)
@@ -398,6 +398,9 @@ def company_metrics(cf, px):
     debt, tagged = debt_at(cf, e_end) if e_end else (None, False)
     m['debt_now'] = debt if (tagged or eq is not None) else None
     m['roe'] = m['ni_ttm'] / eq if (m['ni_ttm'] is not None and eq and eq > 0) else None
+    assets = instant_at(instants(cf, ['Assets']), e_end, tol=40) if e_end else None      # v0.8.9i ROA(R011)
+    m['assets_now'] = assets
+    m['roa'] = m['ni_ttm'] / assets if (m['ni_ttm'] is not None and assets and assets > 0) else None
     cf_sum = ni_sum = 0.0; n = 0
     for i in range(min(5, len(fys))):
         a, b = fyv('cfo', i), fyv('ni', i)
@@ -438,6 +441,11 @@ def company_metrics(cf, px):
             m['mcap'] = mc
             m['per_now'] = mc / m['ni_ttm'] if m['ni_ttm'] and m['ni_ttm'] > 0 else None
             m['pbr_now'] = mc / eq if eq and eq > 0 else None
+            # v0.8.9i: EV/EBIT(비지배지분 미포함 — 미국은 지배지분 자기자본 기준) · 체감 PER = 시총 ÷ 최근 사업연도 배당 총액(R010)
+            oi = m.get('oi_ttm')
+            m['ev_ebit'] = (mc + m['netdebt']) / oi if (oi and oi > 0 and m.get('netdebt') is not None) else None
+            d0 = annual_value(D['div'], fys[0])
+            m['div_per'] = mc / abs(d0) if d0 else None
         per_h, pbr_h = [], []
         for i, fe in enumerate(fys[:10]):
             p = px.get('yearend', {}).get(fe[:7])        # 회계연도 마지막 달 종가(분할 반영), 주식 수도 분할 후 기준
@@ -482,6 +490,36 @@ def major_sector_us(sic):
     if 60 <= n2 <= 64: return '금융'
     return '서비스·기타'
 
+def judge_value(pct, now, med, vp):
+    """v0.8.9i: 자기 과거 백분위와 업종 중앙값을 둘 다 볼 수 있으면 둘 다 통과해야 1(한국 FLib.judgeValue와 같음)"""
+    has_self, has_sec = pct is not None, bool(now and now > 0 and med and med > 0)
+    if has_self and has_sec: return 1 if (pct <= vp and now <= med) else 0
+    if has_self: return 1 if pct <= vp else 0
+    if has_sec: return 1 if now <= med * 0.85 else 0
+    return 'N/A'
+
+def score_value(pct, now, med, vp, vz):
+    """v0.8.9i: 자기 과거 점수와 업종 점수 중 낮은 쪽(한국 FLib.scoreValue와 같음)"""
+    span = max(0.05, vz - vp)
+    own = clamp((vz - pct) / span, 0, 1) if pct is not None else None
+    sec = clamp((1.2 - now / med) / 0.4, 0, 1) if (now and now > 0 and med and med > 0) else None
+    if own is not None and sec is not None: return min(own, sec)
+    if own is not None: return own
+    if sec is not None: return sec
+    return 'N/A'
+
+def flags_of(m, sector_roe, sector_roa, fin, vp=0.3):
+    """v0.8.9i 점검 배지(점수 미반영·기준은 해석) — 한국 FLib.flagsOf와 같음"""
+    f = []
+    ni, oi = m.get('ni_ttm'), m.get('oi_ttm')
+    if not fin and ni and ni > 0 and oi is not None and ni > oi: f.append('영업외이익')
+    pp, bp = m.get('per_pct'), m.get('pbr_pct')
+    if pp is not None and bp is not None and pp <= vp and bp >= 1 - vp: f.append('이익정점의심')
+    roe, roa = m.get('roe'), m.get('roa')
+    if not fin and roe is not None and sector_roe is not None and roe >= sector_roe and roa is not None and sector_roa is not None and roa < sector_roa:
+        f.append('레버리지ROE')
+    return f
+
 def judge(m, sector_roe, fin, vp=0.3, smin=0.4, ndmax=3, sec_per=None, sec_pbr=None):
     """0/1/N/A 판정(전진 검증 비교용으로 유지). v0.7.3: 한국 Fund v0.7.1 P3 보완과 같은 규칙"""
     J = {}
@@ -506,9 +544,7 @@ def judge(m, sector_roe, fin, vp=0.3, smin=0.4, ndmax=3, sec_per=None, sec_pbr=N
         cagr3 = (r0 / r3) ** (1 / 3) - 1 if (r0 and r3 and r0 > 0 and r3 > 0) else None
         J['G2'] = 1 if g_now > 0 and (g_now > g_prev or (cagr3 is not None and cagr3 >= 0.10)) else 0
     for k, pct, now, med in (('V1', m.get('per_pct'), m.get('per_now'), sec_per), ('V2', m.get('pbr_pct'), m.get('pbr_now'), sec_pbr)):
-        if pct is not None: J[k] = 1 if pct <= vp else 0
-        elif now and now > 0 and med and med > 0: J[k] = 1 if now <= med * 0.85 else 0      # 표본 부족: 업종 중앙값 15% 할인(추정 기준)
-        else: J[k] = 'N/A'
+        J[k] = judge_value(pct, now, med, vp)
     ret, ni0 = m.get('ret', [None] * 3), n3[0]
     if ret[0] is None: J['S1'] = 'N/A'
     elif not (ni0 and ni0 > 0): J['S1'] = 0 if ret[0] == 0 else 'N/A'                  # 적자 + 무환원 → 0
@@ -551,11 +587,8 @@ def score_continuous(m, sector_roe, fin, sc, sec_per=None, sec_pbr=None):
     else:
         g_now, g_prev = t / t1 - 1, t1 / t2 - 1
         S['G2'] = 0 if g_now <= 0 else clamp(0.5 + (min(0.5, (g_now - g_prev) / 0.10 * 0.5) if g_now > g_prev else 0), 0, 1)
-    span = max(0.05, vz - vp)
     for k, pct, now, med in (('V1', m.get('per_pct'), m.get('per_now'), sec_per), ('V2', m.get('pbr_pct'), m.get('pbr_now'), sec_pbr)):
-        if pct is not None: S[k] = clamp((vz - pct) / span, 0, 1)
-        elif now and now > 0 and med and med > 0: S[k] = clamp((1.2 - now / med) / 0.4, 0, 1)
-        else: S[k] = 'N/A'
+        S[k] = score_value(pct, now, med, vp, vz)
     ret, ni0 = m.get('ret', [None] * 3), n3[0]
     if ret[0] is None: S['S1'] = 'N/A'
     elif not (ni0 and ni0 > 0): S['S1'] = 0 if ret[0] == 0 else 'N/A'
@@ -660,7 +693,7 @@ SCORE_HEAD = ['market', 'code', 'name', 'sector', 'type', 'status', 'total', 'ra
     'P1_흑자3년', 'P2_ROE섹터이상', 'Q1_현금흐름≥순이익', 'Q2_순차입금EBITDA', 'G1_매출3년성장', 'G2_매출가속', 'V1_PER하위30', 'V2_PBR하위30', 'S1_주주환원40', 'S2_환원유지증가',
     'F1_흑자3년', 'F2_ROE업종이상', 'F3_PBR하위30', 'F4_주주환원40',
     'roe', 'per_now', 'pbr_now', 'per_pct', 'pbr_pct', 'netdebt_ebitda', 'shr', 'rev_ttm', 'ni_ttm', 'fs_div', 'latest_report', 'mcap_asof', 'sector_n', 'badge', 'note',
-    'total_known', 'total_max', 'na_filled'] + ['s_' + k for k in ('P1', 'P2', 'Q1', 'Q2', 'G1', 'G2', 'V1', 'V2', 'S1', 'S2', 'F1', 'F2', 'F3', 'F4')]
+    'total_known', 'total_max', 'na_filled'] + ['s_' + k for k in ('P1', 'P2', 'Q1', 'Q2', 'G1', 'G2', 'V1', 'V2', 'S1', 'S2', 'F1', 'F2', 'F3', 'F4')] + ['ev_ebit', 'div_per', 'roa', 'flags']
 UNI_HEAD = ['market', 'code', 'name', 'cik', 'exchange', 'float_usd', 'mcap_usd', 'rank', 'excluded', 'exclude_reason', 'listed_1y', 'as_of']
 
 def load_nasdaq_trader():
@@ -768,7 +801,7 @@ def main():
             if not is_must and str(sic)[:2] in ('65', '67') and reit_like(cf, m.get('bs_date')):
                 uni_rows.append(['US', t, name, cik, ex, fl or '', '', '제외', 'Y', '리츠(투자부동산 50% 이상)', '', today]); continue
             if m.get('mcap') and fl and not (0.4 <= m['mcap'] / fl <= 25):     # 종류주 가격·주식 수가 안 맞으면(예: BRK) 밸류 칸 N/A
-                for k in ('per_now', 'pbr_now', 'per_pct', 'pbr_pct', 'mcap'):
+                for k in ('per_now', 'pbr_now', 'per_pct', 'pbr_pct', 'mcap', 'ev_ebit', 'div_per'):
                     m[k] = None
                 m['val_note'] = '주식 수·가격 불일치(종류주) — 밸류 N/A'
             results.append({'pick': pick, 'float': fl, 'sic': str(sic), 'm': m, 'px': px, 'fin': is_financial(sic)})
@@ -793,7 +826,7 @@ def main():
     # 섹터 중앙값 ROE(v0.7.6: 평균 → 중앙값 통일, 일반: SIC 앞 2자리, 금융: 앞 2자리 = 은행 60·신용 61·증권 62·보험 63·64)
     # 섹터 표본이 모자라면 산업 대분류 → (일반 기업) 전체 중앙값으로 대체, PER·PBR도 중앙값(한국 Fund v0.7.6과 같은 방식)
     sc = dict({'value_pct': 0.3, 'val_zero': 0.8, 'shr_min': 0.4, 'nd_max': 3, 'q2_full': 1, 'q2_max': 5, 'g1_cagr_max': 0.10, 'min_judged': 7, 'max_empty_cats': 1}, **(cfg.get('score') or {}))
-    groups, majors, all_gen, sper, spbr, mper, mpbr = {}, {}, [], {}, {}, {}, {}
+    groups, majors, all_gen, sper, spbr, mper, mpbr, sroa, mroa = {}, {}, [], {}, {}, {}, {}, {}, {}
     for r in results:
         r['major'] = '금융' if r['fin'] else major_sector_us(r['sic'])
         gk = ('F' if r['fin'] else 'G') + r['sic'][:2]; r['gkey'] = gk
@@ -801,6 +834,8 @@ def main():
         if m.get('roe') is not None:
             groups.setdefault(gk, []).append(m['roe']); majors.setdefault(r['major'], []).append(m['roe'])
             if not r['fin']: all_gen.append(m['roe'])
+        if m.get('roa') is not None:
+            sroa.setdefault(gk, []).append(m['roa']); mroa.setdefault(r['major'], []).append(m['roa'])
         if m.get('per_now') and m['per_now'] > 0:
             sper.setdefault(gk, []).append(m['per_now']); mper.setdefault(r['major'], []).append(m['per_now'])
         if m.get('pbr_now') and m['pbr_now'] > 0:
@@ -811,6 +846,7 @@ def main():
         sroe = median(g) if len(g) >= min_n else (median(mg) if len(mg) >= min_n else (median(all_gen) if not r['fin'] and len(all_gen) >= min_n else None))
         pick_med = lambda sec, maj: median(sec.get(r['gkey'], [])) if len(sec.get(r['gkey'], [])) >= min_n else (median(maj.get(r['major'], [])) if len(maj.get(r['major'], [])) >= min_n else None)
         sp, sb = pick_med(sper, mper), pick_med(spbr, mpbr)
+        r['flags'] = flags_of(r['m'], sroe, pick_med(sroa, mroa), r['fin'], sc['value_pct'])
         r['sector_n'] = len(g)
         r['J'] = judge(r['m'], sroe, r['fin'], sc['value_pct'], sc['shr_min'], sc['nd_max'], sp, sb)
         r['S'] = score_continuous(r['m'], sroe, r['fin'], sc, sp, sb)
@@ -835,6 +871,7 @@ def main():
         typ = 'financial' if r['fin'] else 'general'
         tk = r['T']; tf = total(sf, typ, int(sc['min_judged']), int(sc['max_empty_cats']))
         r['Tk'], r['filled'] = tk, filled
+        if len(filled) >= 2: r['flags'].append('추정점수')
         r['T'] = (tf[0], tk[1], tk[2], None if tk[3] is None else tf[3])
         px = r['px']
         r['listed_1y'] = (px['months'] >= 12) if px else None
@@ -872,7 +909,8 @@ def main():
                       'N/A' if m.get('rev_ttm') is None else round(m['rev_ttm']), 'N/A' if m.get('ni_ttm') is None else round(m['ni_ttm']),
                       'US-GAAP', rep, today, r['sector_n'], SCORING_VER + ' 점수(10점)·ROE·N/A 동종 중앙값', '; '.join(notes)]
                    + ['' if r['Tk'][3] is None else r['Tk'][3], '' if r['Tk'][3] is None else round(r['Tk'][3] + ((4 if r['fin'] else 10) - judged), 1), ','.join(r['filled'])]
-                   + [('' if k not in r['S'] else ('N/A' if not isinstance(r['S'][k], (int, float)) else round(r['S'][k], 3))) for k in ('P1', 'P2', 'Q1', 'Q2', 'G1', 'G2', 'V1', 'V2', 'S1', 'S2', 'F1', 'F2', 'F3', 'F4')])
+                   + [('' if k not in r['S'] else ('N/A' if not isinstance(r['S'][k], (int, float)) else round(r['S'][k], 3))) for k in ('P1', 'P2', 'Q1', 'Q2', 'G1', 'G2', 'V1', 'V2', 'S1', 'S2', 'F1', 'F2', 'F3', 'F4')]
+                   + [f3(m.get('ev_ebit')), f3(m.get('div_per')), f3(m.get('roa')), ','.join(r.get('flags', []))])
         uni_rows.append(['US', t, name, cik, ex, r['float'] or '', round(m['mcap']) if m.get('mcap') else '', rank + 1, '', '', 'Y' if r['listed_1y'] else ('N' if r['listed_1y'] is False else '?'), today])
     # 순위 행이 먼저 오게
     out.sort(key=lambda x: (x[5] != '순위', -(x[6] if isinstance(x[6], (int, float)) else -1)))

@@ -69,6 +69,7 @@ var FLib = (function () {
       test: function (n) { return /지배기업|지배주주/.test(n) && !/비지배/.test(n) && /(자본|지분)/.test(n); } },
     eq: { sj: ['BS'], ids: ['ifrs-full_Equity'], re: /^자본총계$/ },
     cash: { sj: ['BS'], ids: ['ifrs-full_CashAndCashEquivalents'], re: /^현금및현금성자산$/ },
+    assets: { sj: ['BS'], ids: ['ifrs-full_Assets'], re: /^자산총계$/ },   // v0.8.9i: ROA(레버리지 ROE 점검, 엉드루 R011)
     cfo: { sj: ['CF'], ids: ['ifrs-full_CashFlowsFromUsedInOperatingActivities'], re: /^영업활동.*현금흐름$/ }
   };
 
@@ -134,7 +135,7 @@ var FLib = (function () {
     var o = {};
     Object.keys(ITEMS).forEach(function (k) { o[k] = amount(pick(list, ITEMS[k]), kind, which); });
     var bsWhich = (kind === 'quarter') ? (which === 'cur' ? 'cur' : null) : which;
-    if (bsWhich === null) { o.eq_parent = null; o.eq = null; o.cash = null; }
+    if (bsWhich === null) { o.eq_parent = null; o.eq = null; o.cash = null; o.assets = null; }
     var d = debtRows(list);
     o.debt = bsWhich === null ? null : (d.length ? sumLines(d, kind, bsWhich, true).value : (o.eq !== null || o.eq_parent !== null ? 0 : null));
     o.div = sumLines(divRows(list), kind, which, true).value;
@@ -184,7 +185,7 @@ var FLib = (function () {
       var list = raw.quarter[Y]; if (!list || !list.length) return;
       if (!cum[Y]) cum[Y] = periodValues(list, 'quarter', 'cur');
       if (!cum[Y - 1]) cum[Y - 1] = periodValues(list, 'quarter', 'prev');
-      if (bs === null) { var c = periodValues(list, 'quarter', 'cur'); bs = { eq_parent: c.eq_parent, eq: c.eq, cash: c.cash, debt: c.debt, year: Y }; }
+      if (bs === null) { var c = periodValues(list, 'quarter', 'cur'); bs = { eq_parent: c.eq_parent, eq: c.eq, cash: c.cash, debt: c.debt, assets: c.assets, year: Y }; }
     });
     var tsk = {};
     Object.keys(raw.tsk || {}).forEach(function (Y) { tsk[Y] = cancelRatio(raw.tsk[Y]); });
@@ -226,9 +227,13 @@ var FLib = (function () {
     m.ni_ttm = ttm(c, A, niKey); m.oi_ttm = ttm(c, A, 'oi');
     var da = ttm(c, A, 'da');
     m.da_ttm = da;
-    var bs = c.bs || { eq_parent: fyv(A, 'eq_parent'), eq: fyv(A, 'eq'), cash: fyv(A, 'cash'), debt: fyv(A, 'debt') };
+    var bs = c.bs || { eq_parent: fyv(A, 'eq_parent'), eq: fyv(A, 'eq'), cash: fyv(A, 'cash'), debt: fyv(A, 'debt'), assets: fyv(A, 'assets') };
     m.eq_now = bs[eqKey]; m.cash_now = bs.cash; m.debt_now = bs.debt;
     m.roe = (m.ni_ttm !== null && m.eq_now > 0) ? m.ni_ttm / m.eq_now : null;
+    // v0.8.9i: ROA(총자산 없으면 N/A — 자산총계는 다음 재수집부터 들어옴), 비지배지분(연결 EV용 = 자본총계 − 지배지분)
+    m.assets_now = (bs.assets !== undefined && bs.assets !== null) ? bs.assets : null;
+    m.roa = (m.ni_ttm !== null && m.assets_now > 0) ? m.ni_ttm / m.assets_now : null;
+    m.nci = (cons && bs.eq !== null && bs.eq !== undefined && bs.eq_parent !== null && bs.eq_parent !== undefined) ? Math.max(0, bs.eq - bs.eq_parent) : 0;
     // 누적 영업현금흐름 vs 누적 순이익(연결 전체 순이익과 비교: 같은 범위끼리, 해석)
     var cf = 0, ni = 0, n = 0;
     for (var Y = A; Y > A - 5; Y--) {
@@ -243,6 +248,10 @@ var FLib = (function () {
     // 밸류
     m.per_now = (opt.mcapNow > 0 && m.ni_ttm > 0) ? opt.mcapNow / m.ni_ttm : null;
     m.pbr_now = (opt.mcapNow > 0 && m.eq_now > 0) ? opt.mcapNow / m.eq_now : null;
+    // v0.8.9i: EV/EBIT = (시총 + 순차입금 + 비지배지분) ÷ 최근 4분기 영업이익(엉드루 R010·R013, 연결 EV) · 체감 PER = 시총 ÷ 최근 사업연도 배당 총액(R010)
+    m.ev_ebit = (opt.mcapNow > 0 && m.oi_ttm > 0 && m.netdebt !== null) ? (opt.mcapNow + m.netdebt + (m.nci || 0)) / m.oi_ttm : null;
+    var div0 = fyv(A, 'div');
+    m.div_per = (opt.mcapNow > 0 && div0 > 0) ? opt.mcapNow / div0 : null;
     var perH = [], pbrH = [];
     Object.keys(opt.yearend || {}).forEach(function (y) {
       var mc = opt.yearend[y]; if (!(mc > 0)) return;
@@ -305,13 +314,8 @@ var FLib = (function () {
       J.G2 = (gNow > 0 && (gNow > gPrev || (cagr3 !== null && cagr3 >= 0.10))) ? 1 : 0;
     }
     var vp = ctx.valuePct === undefined ? 0.3 : ctx.valuePct;
-    // v0.7.1 P3: 과거 표본 부족(null) 시 업종 중앙값 대비 15% 할인(추정) 보조 판정
-    if (m.per_pct !== null) J.V1 = m.per_pct <= vp ? 1 : 0;
-    else if (m.per_now !== null && m.per_now > 0 && ctx.sectorPerMed > 0) J.V1 = m.per_now <= ctx.sectorPerMed * 0.85 ? 1 : 0;
-    else J.V1 = 'N/A';
-    if (m.pbr_pct !== null) J.V2 = m.pbr_pct <= vp ? 1 : 0;
-    else if (m.pbr_now !== null && m.pbr_now > 0 && ctx.sectorPbrMed > 0) J.V2 = m.pbr_now <= ctx.sectorPbrMed * 0.85 ? 1 : 0;
-    else J.V2 = 'N/A';
+    J.V1 = judgeValue(m.per_pct, m.per_now, ctx.sectorPerMed, vp);
+    J.V2 = judgeValue(m.pbr_pct, m.pbr_now, ctx.sectorPbrMed, vp);
     var smin = ctx.shrMin === undefined ? 0.4 : ctx.shrMin, r0 = m.ret[0], ni0 = m.ni[0];
     if (r0.divOnly === null) J.S1 = 'N/A';
     else if (!(ni0 > 0)) J.S1 = (r0.divOnly === 0 && (!r0.known || r0.total === 0)) ? 0 : 'N/A';  // v0.7.1 P3: 적자+무환원 → 0점
@@ -321,6 +325,43 @@ var FLib = (function () {
     if (t.some(function (x) { return x === null; })) J.S2 = 'N/A';
     else J.S2 = (t[2] > 0 && t[1] >= t[2] && t[0] >= t[1]) ? 1 : 0;
     return J;
+  }
+
+  /**
+   * v0.8.9i 저평가 판정: 자기 과거 백분위와 업종 중앙값을 둘 다 볼 수 있으면 둘 다 통과해야 1점
+   * (엉드루 R015 산업 내 비교 + 프로젝트 B12 "업종 대비 낮아도 자기 과거 상단이면 저평가 유보"의 양방향 적용).
+   * 하나만 있으면 그것으로 판정(업종만 있으면 v0.7.1 P3의 중앙값 15% 할인 보조 기준).
+   */
+  function judgeValue(pct, now, med, vp) {
+    var hasSelf = pct !== null && pct !== undefined, hasSec = now !== null && now > 0 && med > 0;
+    if (hasSelf && hasSec) return (pct <= vp && now <= med) ? 1 : 0;
+    if (hasSelf) return pct <= vp ? 1 : 0;
+    if (hasSec) return now <= med * 0.85 ? 1 : 0;
+    return 'N/A';
+  }
+  /** v0.8.9i 저평가 연속 점수: 자기 과거 점수와 업종 점수 중 낮은 쪽(둘 다 싸야 높음). 하나만 있으면 그 점수. */
+  function scoreValue(pct, now, med, valFull, valZero) {
+    var span = Math.max(0.05, valZero - valFull);
+    var self = (pct !== null && pct !== undefined) ? clamp((valZero - pct) / span, 0, 1) : null;
+    var sec = (now !== null && now > 0 && med > 0) ? clamp((1.2 - now / med) / 0.4, 0, 1) : null;
+    if (self !== null && sec !== null) return Math.min(self, sec);
+    if (self !== null) return self;
+    if (sec !== null) return sec;
+    return 'N/A';
+  }
+  /**
+   * v0.8.9i 점검 배지(점수에는 넣지 않음 · 기준은 해석):
+   * 영업외이익 = 최근 4분기 순이익 > 영업이익(엉드루 R012 일회성·영업외 손익 점검) /
+   * 이익정점의심 = PER은 자기 과거 하위 30% 이내인데 PBR은 상위 30% 이내(R009 사이클 '싼 PER' 함정) /
+   * 레버리지ROE = ROE는 업종 기준 이상인데 ROA는 업종 중앙값 미만(R011 듀퐁).
+   */
+  function flagsOf(m, ctx, fin) {
+    var f = [], vp = ctx.valuePct === undefined ? 0.3 : ctx.valuePct;
+    if (!fin && m.ni_ttm > 0 && m.oi_ttm !== null && m.ni_ttm > m.oi_ttm) f.push('영업외이익');
+    if (m.per_pct !== null && m.pbr_pct !== null && m.per_pct <= vp && m.pbr_pct >= 1 - vp) f.push('이익정점의심');
+    if (!fin && m.roe !== null && ctx.sectorRoe !== null && ctx.sectorRoe !== undefined && m.roe >= ctx.sectorRoe &&
+        m.roa !== null && m.roa !== undefined && ctx.sectorRoa !== null && ctx.sectorRoa !== undefined && m.roa < ctx.sectorRoa) f.push('레버리지ROE');
+    return f;
   }
 
   function judgeFinancial(m, ctx) {
@@ -379,15 +420,9 @@ var FLib = (function () {
       else S.G2 = clamp(0.5 + (gNow > gPrev ? Math.min(0.5, (gNow - gPrev) / 0.10 * 0.5) : 0), 0, 1);
     }
 
-    // V1·V2: 역사적 백분위 (하위 30% 이내 1.0 → 상위 20% 이상 0.0), 표본 부족 시 업종 중앙값 폴백
-    var valSpan = Math.max(0.05, valZero - valFull);
-    if (m.per_pct !== null) S.V1 = clamp((valZero - m.per_pct) / valSpan, 0, 1);
-    else if (m.per_now !== null && m.per_now > 0 && ctx.sectorPerMed > 0) S.V1 = clamp((1.2 - m.per_now / ctx.sectorPerMed) / 0.4, 0, 1);
-    else S.V1 = 'N/A';
-
-    if (m.pbr_pct !== null) S.V2 = clamp((valZero - m.pbr_pct) / valSpan, 0, 1);
-    else if (m.pbr_now !== null && m.pbr_now > 0 && ctx.sectorPbrMed > 0) S.V2 = clamp((1.2 - m.pbr_now / ctx.sectorPbrMed) / 0.4, 0, 1);
-    else S.V2 = 'N/A';
+    // V1·V2(v0.8.9i): 자기 과거 백분위(하위 30% 1.0 → 80% 이상 0.0)와 업종 중앙값 대비(0.8배 이하 1.0 → 1.2배 이상 0.0) 중 낮은 쪽
+    S.V1 = scoreValue(m.per_pct, m.per_now, ctx.sectorPerMed, valFull, valZero);
+    S.V2 = scoreValue(m.pbr_pct, m.pbr_now, ctx.sectorPbrMed, valFull, valZero);
 
     // S1: 주주환원율 ÷ 40%
     var r0 = m.ret[0], ni0 = m.ni[0];
@@ -486,7 +521,7 @@ var FLib = (function () {
   return {
     num: num, normName: normName, pick: pick, ITEMS: ITEMS, periodValues: periodValues, cancelRatio: cancelRatio,
     buildCompany: buildCompany, ttm: ttm, lowPct: lowPct, metrics: metrics, judgeGeneral: judgeGeneral,
-    judgeFinancial: judgeFinancial, scoreContinuous: scoreContinuous, scoreFinancialContinuous: scoreFinancialContinuous, majorSectorKR: majorSectorKR, median: median, total: total, fillNA: fillNA, CATS: CATS, isFinancialKR: isFinancialKR,
+    judgeFinancial: judgeFinancial, scoreContinuous: scoreContinuous, judgeValue: judgeValue, scoreValue: scoreValue, flagsOf: flagsOf, scoreFinancialContinuous: scoreFinancialContinuous, majorSectorKR: majorSectorKR, median: median, total: total, fillNA: fillNA, CATS: CATS, isFinancialKR: isFinancialKR,
     excludeReasonKR: excludeReasonKR, baseCode: baseCode, parseCorpXml: parseCorpXml, mean: mean, debtRows: debtRows
   };
 })();
@@ -933,9 +968,13 @@ function computeScoresKR_(st) {
     items.push({ f: f, u: u, d: d, m: m, fin: fin, code: code, sector: sec, major: fin ? '금융' : FLib.majorSectorKR(sec) });
   });
   // 섹터·대분류·시장 전체 평균 ROE 및 중앙값 PER·PBR(v0.7.1 P3 폴백용)
-  var groups = {}, majorGroups = {}, allGenRoe = [], secPer = {}, secPbr = {}, majPer = {}, majPbr = {};
+  var groups = {}, majorGroups = {}, allGenRoe = [], secPer = {}, secPbr = {}, majPer = {}, majPbr = {}, secRoa = {}, majRoa = {};
   items.forEach(function (it) {
     var g = (it.fin ? 'F' : 'G') + it.sector;
+    if (it.m.roa !== null && it.m.roa !== undefined) {
+      (secRoa[g] = secRoa[g] || []).push(it.m.roa);
+      (majRoa[it.major] = majRoa[it.major] || []).push(it.m.roa);
+    }
     if (it.m.roe !== null) {
       (groups[g] = groups[g] || []).push(it.m.roe);
       (majorGroups[it.major] = majorGroups[it.major] || []).push(it.m.roe);
@@ -956,7 +995,9 @@ function computeScoresKR_(st) {
     var secRoe = g.length >= minN ? FLib.median(g) : (mg.length >= minN ? FLib.median(mg) : (!it.fin && allGenRoe.length >= minN ? FLib.median(allGenRoe) : null));
     var sp = (secPer[gKey] || []).length >= minN ? FLib.median(secPer[gKey]) : ((majPer[it.major] || []).length >= minN ? FLib.median(majPer[it.major]) : null);
     var sb = (secPbr[gKey] || []).length >= minN ? FLib.median(secPbr[gKey]) : ((majPbr[it.major] || []).length >= minN ? FLib.median(majPbr[it.major]) : null);
-    var ctx = Object.assign({}, ctxBase, { sectorRoe: secRoe, sectorPerMed: sp, sectorPbrMed: sb });
+    var sa = (secRoa[gKey] || []).length >= minN ? FLib.median(secRoa[gKey]) : ((majRoa[it.major] || []).length >= minN ? FLib.median(majRoa[it.major]) : null);
+    var ctx = Object.assign({}, ctxBase, { sectorRoe: secRoe, sectorPerMed: sp, sectorPbrMed: sb, sectorRoa: sa });
+    it.flags = FLib.flagsOf(it.m, ctx, it.fin);
     var J = it.fin ? FLib.judgeFinancial(it.m, ctx) : FLib.judgeGeneral(it.m, ctx);
     var S = it.fin ? FLib.scoreFinancialContinuous(it.m, ctx) : FLib.scoreContinuous(it.m, ctx);
     var T = FLib.total(S, it.fin ? 'financial' : 'general', totalCfg);
@@ -985,6 +1026,7 @@ function computeScoresKR_(st) {
   rows.forEach(function (r) {
     var type = r.fin ? 'financial' : 'general', F = FLib.fillNA(r.S, peerOf(r)), Tf = FLib.total(F.S, type, totalCfg);
     r.Tk = r.T; r.filled = F.filled; r.Sf = F.S;
+    if (F.filled.length >= 2) r.flags.push('추정점수');   // v0.8.9i: 업종 중앙값으로 채운 조건 2개 이상(X06 왜곡 표시)
     r.T = { subs: Tf.subs, judged: r.Tk.judged, emptyCats: r.Tk.emptyCats, eligible: r.Tk.eligible, total: r.Tk.total === null ? null : Tf.total };
   });
   // 시장 내 상위 %·섹터 내 순위(같은 점수 종류끼리만)
@@ -1009,11 +1051,13 @@ function computeScoresKR_(st) {
       .concat(keys.map(function (k) { return r.J[k] === undefined ? '' : r.J[k]; }))
       .concat([r2(r.m.roe), r2(r.m.per_now), r2(r.m.pbr_now), r2(r.m.per_pct), r2(r.m.pbr_pct),
         r.m.ebitda > 0 && r.m.netdebt !== null ? r2(r.m.netdebt / r.m.ebitda) : 'N/A', r2(shr), r.m.rev_ttm === null ? 'N/A' : r.m.rev_ttm, r.m.ni_ttm === null ? 'N/A' : r.m.ni_ttm,
-        r.f.fs_div, r.f.latest_report, r.u.as_of || '', r.sectorN, 'v0.7.6 점수(10점)·ROE·N/A 동종 중앙값', r.f.note || '']
+        r.f.fs_div, r.f.latest_report, r.u.as_of || '', r.sectorN, 'v0.8.9i 점수(10점)·저평가 과거+업종·N/A 동종 중앙값', r.f.note || '']
       .concat([r.Tk.total === null ? '' : r.Tk.total, r.Tk.total === null ? '' : Math.round((r.Tk.total + ((r.fin ? 4 : 10) - r.Tk.judged)) * 10) / 10, r.filled.join(',')])
-      .concat(keys.map(function (k) { return r.S[k] === undefined ? '' : r2(typeof r.S[k] === 'number' ? r.S[k] : null); })));
+      .concat(keys.map(function (k) { return r.S[k] === undefined ? '' : r2(typeof r.S[k] === 'number' ? r.S[k] : null); }))
+      .concat([r2(r.m.ev_ebit), r2(r.m.div_per), r2(r.m.roa), (r.flags || []).join(',')]));
   });
   var sh = sheet_('scores');
+  sh.getRange(1, 1, 1, APP.SHEETS.scores.length).setValues([APP.SHEETS.scores]).setFontWeight('bold');   // v0.8.9i: 새 열 머리글 자동 보충
   if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, APP.SHEETS.scores.length).clearContent();
   if (out.length) {
     // v0.7.1 P1: sector_rank(9열)·judged(15열) 날짜 자동 변환 방지

@@ -274,7 +274,7 @@ const obj = n => { const d = tab(n); return d.slice(1).filter(r => r.some(v => v
 t('setup이 새 탭을 만든다', () => {
   run('setup()');
   ['universe', 'fundamentals', 'scores', 'kr_yearend'].forEach(n => assert.ok(main.getSheetByName(n), n));
-  assert.strictEqual(tab('scores')[0].length, 61, 'v0.7.4: 44 + 17열');
+  assert.strictEqual(tab('scores')[0].length, 65, 'v0.8.9i: 44 + 17열 + ev_ebit·div_per·roa·flags');
 });
 t('DART 키 저장(공백 제거)·연결 점검', () => {
   run('saveDartKey()'); assert.strictEqual(props.DART_KEY, 'DARTKEY-40');
@@ -427,6 +427,18 @@ t('한국 scores 월 1회 스냅숏 보존(scores_history)', () => {
   const afterNext = obj('scores_history');
   assert.strictEqual(afterNext.length, 8, '다음 달 누적 8행');
   assert.ok(afterNext.some(r => r.snapshot_date === '2027-01-04' && r.code === '005930' && r.total !== '' && r.total_known !== ''), '핵심 열 보존');
+});
+
+t('v0.8.9i 저평가 = 자기 과거 + 업종 둘 다 · 점검 배지', () => {
+    assert.strictEqual(F.judgeValue(0.1, 15, 10, 0.3), 0, '자기 과거 싸도 업종보다 비싸면 0');
+  assert.strictEqual(F.judgeValue(0.1, 9, 10, 0.3), 1);
+  assert.strictEqual(F.judgeValue(null, 8, 10, 0.3), 1, '과거 표본 없으면 업종 15% 할인 보조');
+  assert.strictEqual(F.judgeValue(null, null, null, 0.3), 'N/A');
+  assert.ok(Math.abs(F.scoreValue(0.1, 15, 10, 0.3, 0.8)) < 1e-9);
+  assert.strictEqual(JSON.stringify(F.flagsOf({ ni_ttm: 120, oi_ttm: 100, per_pct: 0.1, pbr_pct: 0.8, roe: 0.3, roa: 0.02 }, { sectorRoe: 0.1, sectorRoa: 0.05, valuePct: 0.3 }, false)), JSON.stringify(['영업외이익', '이익정점의심', '레버리지ROE']));
+  assert.strictEqual(F.flagsOf({ ni_ttm: 120, oi_ttm: 100, per_pct: null, pbr_pct: null, roe: 0.3, roa: null }, { sectorRoe: 0.1, sectorRoa: null }, true).length, 0, '금융·자산 없음은 배지 없음');
+  const sc = tab('scores'), h = sc[0];
+  ['ev_ebit', 'div_per', 'roa', 'flags'].forEach((k) => assert.ok(h.indexOf(k) >= 0, k + ' 열'));
 });
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

@@ -47,25 +47,25 @@
           <h1 class="text-xl sm:text-3xl font-semibold tracking-tight text-stone-900">종목감시 대시보드</h1>
           <span id="hdr-ver" class="text-xs text-stone-400 tnum"></span>
         </div>
-        <div class="flex items-center gap-2">
-          <button type="button" id="btn-privacy" class="px-2.5 py-1.5 rounded-lg border border-[#d9d7d0] bg-white hover:bg-[#f1f0ec] text-xs font-medium text-stone-700" title="개인 보유 금액·수량·평단가를 숨기거나 표시해요">👁 금액 보기</button>
-          <span id="hdr-freshness" class="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full border border-stone-200 bg-white text-stone-600">불러오는 중...</span>
-          <button type="button" id="btn-refresh-all" class="px-3 py-1.5 rounded-lg border border-[#d9d7d0] bg-white hover:bg-[#f1f0ec] text-xs font-medium text-stone-800">새로고침</button>
+        <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <button type="button" id="btn-privacy" class="whitespace-nowrap px-2.5 py-1.5 rounded-lg border border-[#d9d7d0] bg-white hover:bg-[#f1f0ec] text-xs font-medium text-stone-700" title="개인 보유 금액·수량·평단가를 숨기거나 표시해요">👁 금액 보기</button>
+          <span id="hdr-freshness" class="whitespace-nowrap inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-medium px-2.5 py-1 rounded-full border border-stone-200 bg-white text-stone-600">불러오는 중...</span>
+          <button type="button" id="btn-refresh-all" class="whitespace-nowrap px-3 py-1.5 rounded-lg border border-[#d9d7d0] bg-white hover:bg-[#f1f0ec] text-xs font-medium text-stone-800">새로고침</button>
         </div>
       </div>
       <p id="hdr-take" class="text-sm sm:text-base text-stone-700 leading-relaxed max-w-3xl">시트에서 최신 데이터를 읽고 있어요...</p>
     </header>
 
     <!-- 8개 탭 내비게이션 -->
-    <nav class="flex gap-1.5 overflow-x-auto border-b border-[#e5e4de] pb-2.5" role="tablist" aria-label="대시보드 탭">
-      <button type="button" class="tab-btn is-on px-3 py-2 sm:px-3.5 sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="home">홈</button>
-      <button type="button" class="tab-btn px-3 py-2 sm:px-3.5 sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="pick">종목 검색</button>
-      <button type="button" class="tab-btn px-3 py-2 sm:px-3.5 sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="detail">종목 상세</button>
-      <button type="button" class="tab-btn px-3 py-2 sm:px-3.5 sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="watch">관심 종목 <span id="nav-watch-cnt" class="ml-0.5 text-[11px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900 font-semibold">0</span></button>
-      <button type="button" class="tab-btn px-3 py-2 sm:px-3.5 sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="assets">내 자산</button>
-      <button type="button" class="tab-btn px-3 py-2 sm:px-3.5 sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="market">시장</button>
-      <button type="button" class="tab-btn px-3 py-2 sm:px-3.5 sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="log">기록</button>
-      <button type="button" class="tab-btn px-3 py-2 sm:px-3.5 sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="guide">안내</button>
+    <nav class="grid grid-cols-4 gap-1.5 sm:flex sm:overflow-x-auto border-b border-[#e5e4de] pb-2.5" role="tablist" aria-label="대시보드 탭">
+      <button type="button" class="tab-btn is-on px-1 py-2 sm:px-3.5 whitespace-nowrap sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="home">홈</button>
+      <button type="button" class="tab-btn px-1 py-2 sm:px-3.5 whitespace-nowrap sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="pick">종목 검색</button>
+      <button type="button" class="tab-btn px-1 py-2 sm:px-3.5 whitespace-nowrap sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="detail">종목 상세</button>
+      <button type="button" class="tab-btn px-1 py-2 sm:px-3.5 whitespace-nowrap sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="watch">관심 종목 <span id="nav-watch-cnt" class="ml-0.5 text-[11px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900 font-semibold">0</span></button>
+      <button type="button" class="tab-btn px-1 py-2 sm:px-3.5 whitespace-nowrap sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="assets">내 자산</button>
+      <button type="button" class="tab-btn px-1 py-2 sm:px-3.5 whitespace-nowrap sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="market">시장</button>
+      <button type="button" class="tab-btn px-1 py-2 sm:px-3.5 whitespace-nowrap sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="log">기록</button>
+      <button type="button" class="tab-btn px-1 py-2 sm:px-3.5 whitespace-nowrap sm:py-1.5 rounded-lg text-xs sm:text-sm shrink-0" data-tab="guide">안내</button>
     </nav>
 
     <!-- ==================== 1. 홈 탭 ==================== -->
@@ -86,7 +86,8 @@
           </div>
           <button type="button" class="text-xs font-medium text-stone-600 hover:text-stone-900 underline underline-offset-4 self-start sm:self-auto" data-goto="assets">내 자산에서 관리 →</button>
         </div>
-        <div class="scroll-x">
+        <div id="home-hold-cards" class="sm:hidden divide-y divide-[#f0efe9]"></div>
+        <div class="scroll-x hidden sm:block">
           <table class="w-full text-sm tnum border-collapse zebra">
             <thead>
               <tr class="text-left text-xs text-stone-500 border-b border-[#e5e4de]">
@@ -214,9 +215,9 @@
     <!-- ==================== 3. 종목 상세 탭 ==================== -->
     <section id="page-detail" class="hidden space-y-6">
       <div class="card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div class="flex items-center gap-4">
+        <div class="flex items-start sm:items-center gap-3 sm:gap-4">
           <div id="detail-ring" class="shrink-0"></div>
-          <div class="space-y-1.5">
+          <div class="space-y-1.5 min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
               <h2 id="detail-title" class="text-lg font-semibold text-stone-900">종목을 선택해 주세요</h2>
               <button type="button" id="detail-star-btn" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-medium"></button>
@@ -224,7 +225,7 @@
               <span id="detail-fill-badge"></span>
               <button type="button" id="btn-refresh-single" class="px-2.5 py-1 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-xs font-medium text-blue-800" data-tip="live_refresh">실시간 주가·PER 갱신</button>
             </div>
-            <p id="detail-brief" class="text-xs text-stone-500 leading-snug line-clamp-2 hidden"></p>
+            <p id="detail-brief" class="text-xs text-stone-500 leading-snug break-words hidden"></p>
             <p id="detail-take" class="text-xs sm:text-sm text-stone-600"></p>
             <p id="detail-live-note" class="text-xs text-blue-700 hidden"></p>
           </div>
@@ -341,7 +342,8 @@
       </div>
       <div id="watch-trend-err" class="hidden text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"></div>
       <div class="card overflow-hidden">
-        <div class="scroll-x">
+        <div id="watch-cards" class="sm:hidden divide-y divide-[#f0efe9]"></div>
+        <div class="scroll-x hidden sm:block">
           <table class="w-full text-sm tnum border-collapse zebra">
             <thead class="bg-[#faf9f7] border-b border-[#e5e4de] text-xs text-stone-500 text-left">
               <tr>
@@ -948,6 +950,7 @@
         try { renderPick(); } catch (e) {}
         try { renderWatch(); } catch (e) {}
         if (state.tab === 'detail') try { renderDetail(); } catch (e) {}
+        setTimeout(markScrollHints, 50);
       }
       showToast(wasWatched ? name + ' 관심 해제 중...' : '★ ' + name + ' 관심 저장 중...');
       google.script.run
@@ -1023,6 +1026,21 @@
             '<span class="font-medium">' + (isNum(h.atr_mult) ? '×' + h.atr_mult.toFixed(1) : 'N/A') + '</span></div></td>' +
           '<td class="py-2.5 pl-2 text-right whitespace-nowrap"><span class="inline-block px-2 py-0.5 rounded-full text-xs font-medium border ' + toneClasses(stTone) + '">' + st + '</span></td></tr>';
       }).join('') || '<tr><td colspan="7" class="py-6 text-center text-xs text-stone-400">보유 종목 없음</td></tr>';
+      // v0.8.9g 휴대폰: 표 대신 카드(상태·손절선까지가 화면 밖으로 밀려 안 보이던 문제)
+      document.getElementById('home-hold-cards').innerHTML = hs.map((h) => {
+        const st = !isNum(h.gap_pct) ? 'N/A' : (h.gap_pct <= 0 ? '손절 충족' : (isNum(h.atr_mult) && h.atr_mult <= 1 ? '주의' : '여유'));
+        const stTone = st === '손절 충족' ? 'bad' : st === '주의' ? 'warn' : st === '여유' ? 'ok' : 'neutral';
+        const vsBuy = (isNum(h.price) && isNum(h.buy_price) && h.buy_price > 0) ? ((h.price - h.buy_price) / h.buy_price) * 100 : null;
+        const splitBadge = (isNum(vsBuy) && vsBuy <= -20) ? ' <button type="button" class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#fff6e6] text-[#a65d00] border border-[#f3d9a4] tip-trigger" data-tip="tip_3split" data-open-split3="' + escHtml(h.key) + '">3분해 재점검</button>' : '';
+        return '<div class="py-2.5 cursor-pointer" data-open-detail="' + h.key + '">' +
+          '<div class="flex items-start justify-between gap-2"><div class="min-w-0 font-medium text-stone-900 break-words">' + escHtml(h.name) + ' ' + mktBadge(h.market) + splitBadge + '</div>' +
+          '<span class="shrink-0 inline-block px-2 py-0.5 rounded-full text-xs font-medium border ' + toneClasses(stTone) + '">' + st + '</span></div>' +
+          '<div class="mt-1 grid grid-cols-3 gap-1 text-[11px] text-stone-500 tnum">' +
+            '<div>현재가<br><span class="text-xs font-semibold text-stone-800">' + (isNum(h.price) ? fmtPrice(h.market, h.price) : '<span class="text-[#a65d00]">없음</span>') + '</span></div>' +
+            '<div>손절가<br><span class="text-xs font-semibold text-stone-800">' + maskAmt(fmtPrice(h.market, h.stop_price)) + '</span></div>' +
+            '<div class="text-right">손절선까지<br><span class="text-xs font-semibold text-stone-800">' + maskAmt(fmtFix(h.gap_pct, 1, '%')) + ' · ' + (isNum(h.atr_mult) ? '×' + h.atr_mult.toFixed(1) : 'N/A') + '</span></div>' +
+          '</div><div class="text-[10px] text-stone-400 mt-0.5">' + escHtml(h.method) + '</div></div>';
+      }).join('') || '<div class="py-6 text-center text-xs text-stone-400">보유 종목 없음</div>';
 
       const al = (DATA.alerts || []).slice(0, 3);
       document.getElementById('home-alerts-wrap').innerHTML = al.length
@@ -1465,7 +1483,7 @@
         : naCnt
         ? '<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 border border-amber-200 text-amber-900 tip-trigger" data-tip="공시 자료가 없는 조건(' + escHtml(naArr.join(', ')) + ')은 0점 대신 같은 업종 중앙값으로 채워 총점을 계산했어요.">중앙값 채움 ' + naCnt + '개</span>'
         : '<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-50 border border-emerald-200 text-emerald-800 tip-trigger" data-tip="all_known">전체 지표 확인됨</span>';
-      document.getElementById('detail-take').innerHTML = '<span class="tip-trigger" data-tip="업종 코드: ' + escHtml(s.sector || 'N/A') + '">' + escHtml(s.major || '기타') + '</span> · <span class="tip-trigger" data-tip="b_known">확정</span> ' + fmtFix(s.total_known, 1) + ' / <span class="tip-trigger" data-tip="b_max">상한</span> ' + fmtFix(s.total_max, 1) + ' · 기준일 ' + escHtml(s.mcap_asof || 'N/A');
+      document.getElementById('detail-take').innerHTML = '<span class="tip-trigger" data-tip="업종 코드: ' + escHtml(s.sector || 'N/A') + '">' + escHtml(s.major || '기타') + '</span> · <span class="tip-trigger" data-tip="b_known">확정</span> ' + fmtFix(s.total_known, 1) + ' / <span class="tip-trigger" data-tip="b_max">상한</span> ' + fmtFix(s.total_max, 1) + ' · <span class="whitespace-nowrap">기준일 ' + escHtml(s.mcap_asof || 'N/A') + '</span>';
       document.getElementById('detail-live-note').classList.add('hidden');
       const briefEl = document.getElementById('detail-brief');
       const showBrief = (b) => {
@@ -1733,6 +1751,7 @@
       }
       if (!ws.length) {
         document.getElementById('watch-tbody').innerHTML = '<tr><td colspan="7" class="py-8 text-center text-xs text-stone-400">관심 종목이 비어 있어요. 종목 검색에서 ☆ 별표를 눌러 담아 보세요.</td></tr>';
+        document.getElementById('watch-cards').innerHTML = '<div class="py-8 text-center text-xs text-stone-400">관심 종목이 비어 있어요. 종목 검색에서 ☆ 별표를 눌러 담아 보세요.</div>';
         bindTooltips();
         return;
       }
@@ -1745,7 +1764,7 @@
         buckets[g].push({ w, idx, sc, t, scoreNum: (sc && isNum(sc.total)) ? Number(sc.total) : -1 });
       });
 
-      const rowsHtml = [];
+      const rowsHtml = [], cardsHtml = [];
       TREND_GROUPS.forEach((g) => {
         const list = buckets[g];
         if (!list.length) return;
@@ -1755,6 +1774,7 @@
           '<tr class="' + meta.hdrCls + ' border-t border-[#e5e4de]">' +
           '<td colspan="7" class="py-1.5 px-4 text-xs font-semibold">' + escHtml(meta.title) + ' <span class="font-normal opacity-75">(' + list.length + ')</span></td></tr>'
         );
+        cardsHtml.push('<div class="' + meta.hdrCls + ' py-1.5 px-3 text-xs font-semibold">' + escHtml(meta.title) + ' <span class="font-normal opacity-75">(' + list.length + ')</span></div>');
         list.forEach(({ w, idx, sc, t }) => {
           const lastText = (t && t.asOf) ? t.asOf : (w.last_eval || '—');
           rowsHtml.push(
@@ -1767,14 +1787,21 @@
             '<td class="py-2.5 px-2.5 text-xs whitespace-nowrap">' + trendBadgeHtml(t, false) + '</td>' +
             '<td class="py-2.5 px-2.5 pr-4 text-xs text-stone-500 whitespace-nowrap">' + escHtml(lastText) + '</td></tr>'
           );
+          cardsHtml.push('<div class="px-3 py-2.5 space-y-1.5">' +
+            '<div class="flex items-start gap-2"><button type="button" class="star-btn shrink-0" data-w-star-mkt="' + escHtml(w.market) + '" data-w-star-code="' + escHtml(w.code) + '" data-w-star-name="' + escHtml(w.name) + '">' + starSvg(true) + '</button>' +
+            '<div class="min-w-0 flex-1 font-medium text-stone-900 break-words cursor-pointer" data-open-detail="' + escHtml(w.key) + '"><span class="underline decoration-stone-300 underline-offset-4">' + escHtml(w.name) + '</span> ' + mktBadge(w.market) + '</div>' +
+            '<div class="shrink-0 text-right"><div class="text-sm font-semibold tnum">' + (sc ? fmtFix(sc.total, 1) : 'N/A') + '</div><div class="text-[10px] text-stone-400">점수</div></div></div>' +
+            '<div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-stone-500">' + trendBadgeHtml(t, false) + '<span>추가 ' + escHtml(w.added_date || '—') + '</span><span>판정 ' + escHtml(lastText) + '</span></div>' +
+            '<div class="flex items-center gap-1.5"><input id="mwr-' + idx + '" type="text" value="' + escHtml(w.reason) + '" placeholder="관심 이유" class="flex-1 min-w-0 px-2 py-1 text-xs bg-[#faf9f7] border border-[#dfddd6] rounded text-stone-700" /><button type="button" data-save-wr="' + idx + '" data-wr-prefix="m" class="px-2.5 py-1 rounded bg-stone-900 text-white text-[11px] shrink-0">저장</button></div></div>');
         });
       });
       document.getElementById('watch-tbody').innerHTML = rowsHtml.join('');
+      document.getElementById('watch-cards').innerHTML = cardsHtml.join('');
 
-      document.querySelectorAll('#watch-tbody [data-w-star-code]').forEach((b) => b.addEventListener('click', () => handleToggleStar(b.dataset.wStarMkt, b.dataset.wStarCode, b.dataset.wStarName, b)));
-      document.querySelectorAll('#watch-tbody [data-save-wr]').forEach((btn) => btn.addEventListener('click', () => {
+      document.querySelectorAll('#watch-tbody [data-w-star-code], #watch-cards [data-w-star-code]').forEach((b) => b.addEventListener('click', () => handleToggleStar(b.dataset.wStarMkt, b.dataset.wStarCode, b.dataset.wStarName, b)));
+      document.querySelectorAll('#watch-tbody [data-save-wr], #watch-cards [data-save-wr]').forEach((btn) => btn.addEventListener('click', () => {
         const i = Number(btn.dataset.saveWr), w = ws[i];
-        const val = document.getElementById('wr-' + i).value;
+        const val = document.getElementById((btn.dataset.wrPrefix || '') + 'wr-' + i).value;
         btn.disabled = true; btn.textContent = '...';
         google.script.run
           .withSuccessHandler(() => { btn.disabled = false; btn.textContent = '저장'; w.reason = val; showToast('✓ ' + w.name + ' 관심 이유가 저장됐어요'); })
@@ -1940,7 +1967,7 @@
               '</div>' +
               '<label class="block"><span class="text-[10px] text-stone-500 block">매수일' + (h.buy_date ? '' : ' <span class="text-[#a65d00]">(미입력 · 3분해 점검에 필요)</span>') + '</span><input id="md-' + i + '" type="date" max="' + todayYmd() + '" value="' + escHtml(h.buy_date || '') + '" class="w-full px-1.5 py-1 bg-white border border-[#dfddd6] rounded" /></label>' +
               '<div class="flex gap-1.5"><input id="mr-' + i + '" type="text" value="' + escHtml(h.buy_reason) + '" placeholder="매수 이유 1줄" class="flex-1 min-w-0 px-2 py-1 bg-white border border-[#dfddd6] rounded" /><button type="button" data-save-mhold="' + i + '" class="px-2.5 py-1 rounded bg-stone-900 text-white font-medium shrink-0">저장</button><button type="button" data-del-mhold="' + i + '" class="px-2.5 py-1 rounded border border-[#f5c2c2] text-[#b42318] bg-[#fef5f5] font-medium shrink-0">삭제</button></div>' +
-              (h.note ? '<div class="text-[10px] text-stone-400 truncate">손절 기록: ' + escHtml(h.note) + '</div>' : ''))) +
+              (h.note ? '<div class="text-[10px] text-stone-400 break-words">손절 기록: ' + escHtml(h.note) + '</div>' : ''))) +
         '</div>'
       ).join('');
 
@@ -1988,7 +2015,7 @@
       document.getElementById('hp-stack-bar').innerHTML = '<div style="width:' + krPct + '%" class="bg-[#2563eb]"></div><div style="width:' + usPct + '%" class="bg-[#ea580c]"></div><div style="width:' + cashPct + '%" class="bg-[#157347]"></div>';
       const bars = hs.map((h) => ({ name:h.name, pct: grandTotal ? (h.valKrw / grandTotal) * 100 : 0, col: h.market === 'KR' ? 'bg-[#2563eb]' : 'bg-[#ea580c]' }))
         .concat([{ name:'보유 현금', pct: cashPct, col:'bg-[#157347]' }]).sort((a, b) => b.pct - a.pct);
-      document.getElementById('hp-weight-bars').innerHTML = bars.map((b) => '<div class="grid grid-cols-12 items-center gap-2 text-xs"><div class="col-span-4 font-medium text-stone-800 truncate">' + escHtml(b.name) + '</div><div class="col-span-6 bar-track h-2.5"><div class="h-full rounded-full ' + b.col + '" style="width:' + Math.min(100, (b.pct / 50) * 100) + '%"></div></div><div class="col-span-2 text-right tnum font-semibold">' + b.pct.toFixed(1) + '%</div></div>').join('');
+      document.getElementById('hp-weight-bars').innerHTML = bars.map((b) => '<div class="grid grid-cols-12 items-center gap-2 text-xs"><div class="col-span-4 font-medium text-stone-800 break-words leading-tight">' + escHtml(b.name) + '</div><div class="col-span-6 bar-track h-2.5"><div class="h-full rounded-full ' + b.col + '" style="width:' + Math.min(100, (b.pct / 50) * 100) + '%"></div></div><div class="col-span-2 text-right tnum font-semibold">' + b.pct.toFixed(1) + '%</div></div>').join('');
 
       // 섹터별 보유 비중 (한·미 통합)
       const secColors = ['#2563eb', '#0d9488', '#d97706', '#7c3aed', '#db2777', '#4f46e5', '#64748b'];
@@ -2307,7 +2334,18 @@
         if (tabId === 'log') renderLog();
       } catch (e) { showToast('화면 표시 오류: ' + (e && e.message ? e.message : e)); }
       bindTooltips();
+      setTimeout(markScrollHints, 50);
     }
+    // v0.8.9g 휴대폰에서 옆으로 넘치는 표에 "옆으로 밀어 보기" 안내를 붙인다(표가 잘린 것처럼 보이던 문제)
+    function markScrollHints() {
+      document.querySelectorAll('.scroll-x').forEach((el) => {
+        const over = el.offsetParent !== null && el.scrollWidth > el.clientWidth + 4;
+        let hint = el.previousElementSibling && el.previousElementSibling.classList && el.previousElementSibling.classList.contains('scroll-hint') ? el.previousElementSibling : null;
+        if (over && !hint) { hint = document.createElement('div'); hint.className = 'scroll-hint sm:hidden text-[10px] text-stone-400 text-right mb-1'; hint.textContent = '표를 옆으로 밀면 더 보여요 →'; el.parentNode.insertBefore(hint, el); }
+        if (hint) hint.classList.toggle('hidden', !over);
+      });
+    }
+    window.addEventListener('resize', () => setTimeout(markScrollHints, 100));
     function bindGoto() { document.querySelectorAll('[data-goto]').forEach((b) => { if (b.dataset.gotoBound) return; b.dataset.gotoBound = '1'; b.addEventListener('click', () => switchTab(b.dataset.goto)); }); }
     function bindRowClicks() {
       document.querySelectorAll('[data-open-split3]').forEach((el) => {

@@ -38,7 +38,7 @@
 // ============================================================
 
 var APP = {
-  VERSION: '0.8.9f',
+  VERSION: '0.8.9g',
   TZ: { KR: 'Asia/Seoul', US: 'America/New_York' },
   SESSION: { KR: { open: '09:00', close: '15:30' }, US: { open: '09:30', close: '16:00' } },
   SHEETS: {

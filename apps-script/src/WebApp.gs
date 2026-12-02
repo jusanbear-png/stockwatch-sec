@@ -1136,15 +1136,29 @@ function getStockTechnical(market, code) {
   };
   var rs1m = relRet(21), rs3m = relRet(63), rs6m = relRet(126);
 
-  var rsiLbl = rsi14 === null ? 'N/A' : (rsi14 >= 70 ? '과열' : (rsi14 <= 30 ? '과매도' : '중립'));
-  var bbLbl = bbPctB === null ? 'N/A' : (bbPctB >= 80 ? '상단 부근' : (bbPctB <= 20 ? '하단 부근' : '중단'));
-  var oneLine = [
-    '20일선 ' + (price >= s20 ? '위' : '아래') + '(' + s20Dir + ')',
-    '5·20·60 ' + align52060,
-    'RSI ' + (rsi14 !== null ? rsi14 + '(' + rsiLbl + ')' : 'N/A'),
-    '볼린저 ' + bbLbl + (bbPctB !== null ? '(%B ' + bbPctB + '%)' : ''),
-    volRatio2060 !== null ? ('변동성 평소 대비 ' + volRatio2060 + '배') : ''
-  ].filter(Boolean).join(' · ');
+  var above200 = (s200 && price >= s200);
+  var isUp = align52060 === '정배열' && (above200 || s200 === null);
+  var isDown = align52060 === '역배열' && (!above200 || s200 === null);
+  var isHot = (rsi14 !== null && rsi14 >= 70) || (bbPctB !== null && bbPctB >= 85);
+  var isCold = (rsi14 !== null && rsi14 <= 30) || (bbPctB !== null && bbPctB <= 15);
+  var isVolHi = volRatio2060 !== null && volRatio2060 >= 1.3;
+  var volNote = isVolHi ? (' 변동성이 평소 대비 ' + volRatio2060 + '배로 커진 상태예요.') : '';
+  var oneLine = '';
+  if (isUp && isHot) {
+    oneLine = '상승 추세(정배열' + (s200 ? '·200일선 위' : '') + ')지만 RSI ' + (rsi14 !== null ? rsi14 : 'N/A') + '·볼린저 상단으로 단기 과열 구간이에요.' + volNote + ' 추격보다 눌림목과 20일선 지지 여부를 먼저 확인하는 구간이에요.';
+  } else if (isUp && !isCold) {
+    oneLine = '장·단기 상승 추세(정배열)에 과열 신호가 없어(RSI ' + (rsi14 !== null ? rsi14 : 'N/A') + ') 흐름이 안정적이에요.' + volNote + ' 20일선 이탈 여부와 예상 손절선' + (estStopGapPct !== null ? '(−' + estStopGapPct + '%)' : '') + '을 함께 점검하세요.';
+  } else if (isDown && isCold) {
+    oneLine = '하락 추세(역배열) 속 단기 과매도(RSI ' + (rsi14 !== null ? rsi14 : 'N/A') + '·볼린저 하단) 구간이에요.' + volNote + ' 기술적 반등이 나오더라도 20일선 회복과 거래량 안정 확인 전에는 신중한 접근이 필요해요.';
+  } else if (isDown) {
+    oneLine = '약세 추세(역배열' + (s200 ? '·200일선 아래' : '') + ')가 이어지고 있어요.' + volNote + ' 추세 전환 신호(20일선 돌파·거래량 1.5배↑)가 나오기 전까지 방어적 관점으로 지켜보는 구간이에요.';
+  } else if (isHot) {
+    oneLine = '이평선은 혼조세지만 단기 과열(RSI ' + (rsi14 !== null ? rsi14 : 'N/A') + '·볼린저 상단) 신호가 보여요.' + volNote + ' 상단 돌파 안착 여부와 거래량 동반 여부를 확인하세요.';
+  } else if (isCold) {
+    oneLine = '이평선이 혼조세인 가운데 단기 과매도(RSI ' + (rsi14 !== null ? rsi14 : 'N/A') + '·볼린저 하단) 구간에 들어왔어요.' + volNote + ' 하단 지지 확인과 반등 거래량 유입 여부를 점검하세요.';
+  } else {
+    oneLine = '이평선이 혼조세인 횡보·중립 구간(RSI ' + (rsi14 !== null ? rsi14 : 'N/A') + ')이에요.' + volNote + ' 볼린저 상·하단 돌파와 거래량 유입(1.5배↑)으로 방향성이 나올 때를 기다리며 점검하세요.';
+  }
 
   var win = Math.min(n, 120);
   var out = {

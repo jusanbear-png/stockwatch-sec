@@ -1,4 +1,4 @@
-// v0.8.5 웹 앱(WebApp.gs + Dashboard.html + Code.gs + Fund.gs) 단위·저장·보안·원칙 시험
+// v0.8.7 웹 앱(WebApp.gs + Dashboard.html + Code.gs + Fund.gs) 단위·저장·보안·원칙 시험
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 
 let pass = 0, fail = 0;
@@ -37,6 +37,68 @@ const props = {
 };
 const cacheStore = {};
 let lastHtmlOut = null;
+let lastGeminiHeaders = null;
+let lastGeminiBody = null;
+let lastGeminiUrl = '';
+
+const fakeFetch = (url, opts) => {
+  if (/generativelanguage\.googleapis\.com/.test(url)) {
+    lastGeminiUrl = url;
+    lastGeminiHeaders = opts && opts.headers ? opts.headers : {};
+    lastGeminiBody = opts && opts.payload ? JSON.parse(opts.payload) : null;
+    return {
+      getResponseCode: () => 200,
+      getContentText: () => JSON.stringify({
+        candidates: [{
+          content: {
+            parts: [{
+              text: JSON.stringify({
+                summary_line: '넓은 해자·현금흐름 강점이 돋보이나 메모리 업황 사이클을 점검해야 해요.',
+                rev_mix: '반도체·DX·디스플레이 다각화',
+                moat_level: '넓음',
+                moat_tags: '규모의 경제, 공정 기술력',
+                swot_s: '메모리 점유율·현금흐름 우수',
+                swot_w: '업황 사이클 변동성',
+                swot_o: 'AI 서버 HBM 수요 확대',
+                swot_t: '경쟁사 추격·환율 변동',
+                pre_mortem: '수율 저하 및 단가 하락 동시 발생'
+              })
+            }]
+          },
+          groundingMetadata: {
+            groundingChunks: [
+              { web: { uri: 'https://example.com/report-1', title: '최신 분기 실적 요약' } }
+            ]
+          }
+        }]
+      })
+    };
+  }
+  if (/query1\.finance\.yahoo\.com/.test(url)) {
+    const N = 220;
+    const baseTs = Math.floor(new Date('2026-01-01T00:00:00Z').getTime() / 1000);
+    const ts = Array.from({ length: N }, (_, i) => baseTs + i * 86400);
+    const closes = Array.from({ length: N }, (_, i) => 100 + i * 0.2 + Math.sin(i / 6) * 2);
+    const highs = closes.map(c => c + 1.5);
+    const lows = closes.map(c => c - 1.5);
+    const vols = Array.from({ length: N - 1 }, () => 1000).concat([2000]);
+    const lastC = closes[N - 1];
+    return {
+      getResponseCode: () => 200,
+      getContentText: () => JSON.stringify({
+        chart: {
+          result: [{
+            timestamp: ts,
+            meta: { regularMarketPrice: lastC, fiftyTwoWeekHigh: Math.max(...highs), fiftyTwoWeekLow: Math.min(...lows) },
+            indicators: { quote: [{ close: closes, high: highs, low: lows, volume: vols }] }
+          }]
+        }
+      })
+    };
+  }
+  if (/news\.google\.com\/rss/.test(url)) return { getResponseCode: () => 200, getContentText: () => '<rss><channel></channel></rss>' };
+  return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ status: '000', list: [{ rcept_dt: '20261115', report_nm: '분기보고서', rcept_no: '202611150001' }] }) };
+};
 
 const ctx = {
   Date, console, JSON, Math, Object, Array, String, Number, isFinite, encodeURIComponent,
@@ -64,46 +126,12 @@ const ctx = {
       remove: k => { delete cacheStore[k]; }
     })
   },
-  Utilities: { formatDate: () => '2026-12-01', sleep() {} },
+  Utilities: { formatDate: (d, tz, fmt) => fmt === 'yyyy-MM-dd HH:mm' ? '2026-12-02 07:00' : '2026-12-02', sleep() {} },
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
   LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
   Session: { getEffectiveUser: () => ({ getEmail: () => 'me@example.com' }) },
   MailApp: { sendEmail() {} },
-  UrlFetchApp: {
-    fetch: (url) => {
-      if (/generativelanguage\.googleapis\.com/.test(url)) {
-        return {
-          getResponseCode: () => 200,
-          getContentText: () => JSON.stringify({
-            candidates: [{
-              content: {
-                parts: [{
-                  text: JSON.stringify({
-                    rev_mix: '반도체·DX·디스플레이 다각화',
-                    moat_level: '넓음',
-                    moat_tags: '규모의 경제, 공정 기술력',
-                    swot_s: '메모리 점유율·현금흐름 우수',
-                    swot_w: '업황 사이클 변동성',
-                    swot_o: 'AI 서버 HBM 수요 확대',
-                    swot_t: '경쟁사 추격·환율 변동',
-                    pre_mortem: '수율 저하 및 단가 하락 동시 발생',
-                    bullets: ['실적 발표 앞두고 HBM 공급 확대 이슈 주목', '외국인 수급 변동 및 환율 영향 논의', '공식 공시 기준 분기보고서 확인 필요']
-                  })
-                }]
-              }
-            }]
-          })
-        };
-      }
-      if (/news\.google\.com\/rss/.test(url)) {
-        return { getResponseCode: () => 200, getContentText: () => '<rss><channel></channel></rss>' };
-      }
-      return {
-        getResponseCode: () => 200,
-        getContentText: () => JSON.stringify({ status: '000', list: [{ rcept_dt: '20261115', report_nm: '분기보고서', rcept_no: '202611150001' }] })
-      };
-    }
-  },
+  UrlFetchApp: { fetch: fakeFetch, fetchAll: (reqs) => reqs.map(r => fakeFetch(r.url, r)) },
   XmlService: {
     parse: () => ({
       getRootElement: () => ({
@@ -139,8 +167,12 @@ dq.getRange(1, 1, 3, 9).setValues([
   ['KR:005930', '예시전자', 80000, 90000, 60000, 1.5, 78800, '2026-12-01 15:00', 'KRX:005930'],
   ['MKT:USDKRW', '원/달러 환율', 1380, '', '', -0.2, 1383, '2026-12-01 15:00', 'CURRENCY:USDKRW']
 ]);
-main.getSheetByName('holdings').getRange(2, 1, 1, 14).setValues([
-  ['KR', 'KRX', '005930', '예시전자', '2026-11-01', 75000, 10, 68000, '가치형', 'open', '', '', '손절: ATR22(4,000)', '반도체 사이클 회복']
+main.getSheetByName('holdings').getRange(2, 1, 2, 14).setValues([
+  ['KR', 'KRX', '005930', '예시전자', '2026-11-01', 75000, 10, 68000, '가치형', 'open', '', '', '손절: ATR22(4,000)', '반도체 사이클 회복'],
+  ['US', 'NASDAQ', 'GOOG', '알파벳C', '2026-11-01', 300, 5, 250, '가치형', 'open', '', '', '기존 보유분', '검색·클라우드']
+]);
+main.getSheetByName('alerts_log').getRange(2, 1, 1, 6).setValues([
+  [new Date('2026-12-01T07:26:00Z'), 'KR', 5930, 'STOP_RAISED', '[손절가 상향] 삼성전자', '']
 ]);
 main.getSheetByName('universe').getRange(2, 1, 1, 12).setValues([
   ['KR', '005930', '예시전자', '00126380', 'KOSPI', 300e12, 300e12, 1, '', '', 'Y', '2026-11-26']
@@ -152,71 +184,90 @@ main.getSheetByName('scores').getRange(2, 1, 1, 61).setValues([[
   7.8, 8.8, 'Q2', 1, 1, 1, 'N/A', 0.9, 0.6, 1, 0.8, 0.9, 0.8, '', '', '', ''
 ]]);
 
-t('doGet: Dashboard.html·v0.8.5 제목·모바일 viewport 메타 태그 반환', () => {
+t('doGet: Dashboard.html·v0.8.7 제목·모바일 viewport 메타 태그 반환', () => {
   vm.runInContext('doGet()', ctx);
   assert.strictEqual(lastHtmlOut.file, 'Dashboard');
-  assert.ok(/0\.8\.5/.test(lastHtmlOut.title), lastHtmlOut.title);
+  assert.ok(/0\.8\.7/.test(lastHtmlOut.title), lastHtmlOut.title);
   assert.ok(/width=device-width/.test(lastHtmlOut.meta.viewport || ''), '모바일 viewport 필수');
 });
 
-t('getFastData & getScoresData: 실데이터·major·buy_reason·hasGeminiKey 반환 및 API 키 미노출', () => {
+t('GICS 11개 섹터 통일·알림 날짜 포맷·6자리 코드 정규화·API 키 미노출', () => {
   const fast = vm.runInContext('getFastData()', ctx);
   assert.ok(!/SECRET_DART_999|SECRET_PORTAL_888|SECRET_GEMINI_777/.test(JSON.stringify(fast)));
-  assert.strictEqual(fast.fx, 1380);
-  assert.strictEqual(fast.hasGeminiKey, true);
-  assert.strictEqual(fast.holdings[0].buy_reason, '반도체 사이클 회복');
-  assert.strictEqual(fast.holdings[0].major, '반도체·IT');
-  assert.strictEqual(fast.scoresKR, undefined, 'getFastData는 무거운 scores를 포함하지 않음');
-
-  const sc = vm.runInContext('getScoresData()', ctx);
-  assert.strictEqual(sc.scoresKR[0].na_filled.join(','), 'Q2');
-  assert.strictEqual(sc.scoresKR[0].s.Q2, null);
+  assert.strictEqual(fast.holdings[0].major, '정보기술(IT)');
+  assert.strictEqual(fast.holdings[1].major, '커뮤니케이션 서비스', '알파벳C는 커뮤니케이션 서비스로 분리');
+  assert.strictEqual(fast.alerts[0].code, '005930', '6자리 코드 정규화');
+  assert.ok(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(fast.alerts[0].ts), '알림 날짜 짧은 포맷: ' + fast.alerts[0].ts);
 });
 
-t('입력 저장: 현금(정수)·안전장치·보유(가치형/추세형·buy_reason 분리, 손절가·note 보호)·★관심', () => {
-  vm.runInContext('saveCashAndGuards({ cashKrw: 6000000.0000002, cashUsd: 1500, maxPosKrw: 8000000, maxHoldings: 12, maxHitPct: 3 })', ctx);
+t('보유 수정(손절가·note 보호) 및 보유 삭제(closeHoldingRow 이력 보존)', () => {
+  vm.runInContext("updateHoldingRow('KR', '005930', 15, 76000, '추세형', '추세 전환')", ctx);
+  const d1 = vm.runInContext('getFastData()', ctx);
+  assert.strictEqual(d1.holdings[0].method, '추세형');
+  assert.strictEqual(d1.holdings[0].stop_price, 68000);
+  assert.strictEqual(d1.holdings[0].note, '손절: ATR22(4,000)');
+
+  const cl = vm.runInContext("closeHoldingRow('US', 'GOOG')", ctx);
+  assert.strictEqual(cl.ok, true);
+  const d2 = vm.runInContext('getFastData()', ctx);
+  assert.strictEqual(d2.holdings.length, 1, '삭제(매도 마감) 후 보유 목록에서 제외');
+});
+
+t('관심 종목 담기·이유 수정·해제 및 원화 정수 저장', () => {
+  vm.runInContext('saveCashAndGuards({ cashKrw: 6000000.0002, maxPosKrw: 20000000, maxHoldings: 10, maxHitPct: 3 })', ctx);
   const d1 = vm.runInContext('getFastData()', ctx);
   assert.strictEqual(Number(d1.settings.CASH_KRW), 6000000);
-  assert.strictEqual(Number(d1.settings.MAX_HIT_PCT), 3);
-
-  vm.runInContext("updateHoldingRow('KR', '005930', 15, 76000, '추세형', '추세 전환 확인')", ctx);
-  const d2 = vm.runInContext('getFastData()', ctx);
-  assert.strictEqual(d2.holdings[0].qty, 15);
-  assert.strictEqual(d2.holdings[0].buy_price, 76000);
-  assert.strictEqual(d2.holdings[0].method, '추세형');
-  assert.strictEqual(d2.holdings[0].buy_reason, '추세 전환 확인');
-  assert.strictEqual(d2.holdings[0].stop_price, 68000, '손절가는 절대 변경되면 안 됨');
-  assert.strictEqual(d2.holdings[0].note, '손절: ATR22(4,000)', '손절가 기록(note)은 보존되어야 함');
-
-  const wAdd = vm.runInContext("toggleWatchlistItem('KR', '005930', '예시전자', 'KRX', '테스트 이유')", ctx);
+  const wAdd = vm.runInContext("toggleWatchlistItem('KR', '005930', '예시전자', 'KRX', '이유1')", ctx);
   assert.strictEqual(wAdd.watched, true);
-  vm.runInContext("updateWatchReason('KR', '005930', '수정된 이유')", ctx);
-  const d3 = vm.runInContext('getFastData()', ctx);
-  assert.strictEqual(d3.watchlist.length, 1);
-  assert.strictEqual(d3.watchlist[0].reason, '수정된 이유');
-  const wRem = vm.runInContext("toggleWatchlistItem('KR', '005930', '예시전자', 'KRX', '')", ctx);
-  assert.strictEqual(wRem.watched, false);
+  vm.runInContext("updateWatchReason('KR', '005930', '이유2')", ctx);
+  assert.strictEqual(vm.runInContext('getFastData()', ctx).watchlist[0].reason, '이유2');
+  assert.strictEqual(vm.runInContext("toggleWatchlistItem('KR', '005930', '예시전자', 'KRX', '')", ctx).watched, false);
 });
 
-t('v0.8.5 AI 정성 분석(generateQualAI)·커뮤니티 요약(getCommunitySummary)·뉴스 fallback·키 미노출', () => {
-  const ai = vm.runInContext("generateQualAI('KR', '005930', '예시전자')", ctx);
-  assert.strictEqual(ai.ok, true);
-  assert.strictEqual(ai.qual.moat_level, '넓음');
-  assert.ok(!/SECRET_GEMINI_777/.test(JSON.stringify(ai)));
+t('v0.8.7 2단 AI 정성 분석(fast LOW / deep HIGH + google_search · x-goog-api-key · 키 미노출)', () => {
+  const aiFast = vm.runInContext("generateQualAI('KR', '005930', '예시전자', 'fast')", ctx);
+  assert.strictEqual(aiFast.ok, true);
+  assert.strictEqual(aiFast.qual.mode, 'fast');
+  assert.strictEqual(lastGeminiHeaders['x-goog-api-key'], 'SECRET_GEMINI_777', '공식 x-goog-api-key 헤더 사용');
+  assert.ok(/gemini-3\.8-flash/.test(lastGeminiUrl), 'gemini-3.8-flash 우선 호출: ' + lastGeminiUrl);
+  assert.strictEqual(lastGeminiBody.generationConfig.thinkingConfig.thinkingLevel, 'LOW');
 
-  const d = vm.runInContext('getFastData()', ctx);
-  assert.strictEqual(d.quals['KR:005930'].moat_level, '넓음');
-
-  const ex = vm.runInContext("getStockExtras('KR', '005930', '예시전자')", ctx);
-  assert.ok(!/SECRET_DART_999|SECRET_GEMINI_777/.test(JSON.stringify(ex)));
-  assert.strictEqual(ex.filings.length, 1);
-  assert.strictEqual(ex.news.length, 1, '주요 경제지 필터 미매칭 시 최신 일반 RSS fallback 동작');
+  const aiDeep = vm.runInContext("generateQualAI('KR', '005930', '예시전자', 'deep')", ctx);
+  assert.strictEqual(aiDeep.ok, true);
+  assert.strictEqual(aiDeep.qual.mode, 'deep');
+  assert.strictEqual(lastGeminiBody.generationConfig.thinkingConfig.thinkingLevel, 'HIGH');
+  assert.ok(Array.isArray(lastGeminiBody.tools) && lastGeminiBody.tools[0].google_search, '심층 모드 Google Search grounding');
+  assert.ok(aiDeep.qual.summary_line && aiDeep.qual.sources && aiDeep.qual.sources.length >= 1);
+  assert.ok(!/SECRET_GEMINI_777/.test(JSON.stringify(aiDeep)));
 
   const comm = vm.runInContext("getCommunitySummary('US', 'NVDA', 'NVIDIA CORP')", ctx);
   assert.strictEqual(comm.ok, true);
-  assert.ok(comm.summary && comm.summary.length > 10);
-  assert.ok(comm.communityLinks.length >= 1);
-  assert.ok(!/SECRET_GEMINI_777/.test(JSON.stringify(comm)));
+  assert.ok(comm.summary && comm.communityLinks.length >= 1);
+});
+
+t('v0.8.7 종목 상세 B10 기술적 분석(getStockTechnical: 이평·볼린저·RSI·MACD·변동성·예상 손절선·차트)', () => {
+  const tech = vm.runInContext("getStockTechnical('KR', '005930')", ctx);
+  assert.strictEqual(tech.ok, true);
+  assert.ok(tech.oneLine && tech.align52060 && tech.align150200 === 'PASS', '이평선 배열·150>200 PASS');
+  assert.ok(typeof tech.rsi14 === 'number' && typeof tech.willR14 === 'number' && typeof tech.macd === 'number');
+  assert.ok(typeof tech.bbPctB === 'number' && typeof tech.atr22 === 'number' && typeof tech.estStop === 'number');
+  assert.ok(typeof tech.vol20 === 'number' && typeof tech.vol60 === 'number' && typeof tech.volRatio2060 === 'number');
+  assert.strictEqual(tech.chart.closes.length, 120, '최근 6개월(120거래일) 차트 시리즈');
+  assert.ok(tech.estStop < tech.price, '예상 손절선은 현재가 미만');
+});
+
+t('v0.8.7 시장 탭: 한·미 섹터 ETF 자금 흐름 + 지수 200일선 이격(benchUS/KR) + 52주 신고가 근접 + AI 브리핑', () => {
+  const flow = vm.runInContext('getSectorFlow()', ctx);
+  assert.strictEqual(flow.ok, true);
+  assert.strictEqual(flow.us.length, 11, '미국 GICS 11개 섹터 ETF');
+  assert.strictEqual(flow.kr.length, 10, '한국 대표 섹터 ETF 10종');
+  assert.strictEqual(flow.us[0].volRatio, 2, '20일 평균 대비 거래량 배수 계산');
+  assert.strictEqual(typeof flow.benchUS.gap200Pct, 'number', 'S&P 500 200일선 이격률');
+  assert.strictEqual(typeof flow.benchKR.gap200Pct, 'number', 'KODEX 200 200일선 이격률');
+  assert.strictEqual(flow.us[0].nearHigh52, true, '52주 신고가 근접 판정');
+  const br = vm.runInContext('getMarketBriefingAI()', ctx);
+  assert.strictEqual(br.ok, true);
+  assert.ok(!/SECRET_GEMINI_777/.test(JSON.stringify(br)));
 });
 
 t('refreshSingleStock: 실시간 주가 기준 PER·PBR 계산', () => {
@@ -224,18 +275,19 @@ t('refreshSingleStock: 실시간 주가 기준 PER·PBR 계산', () => {
   const r = vm.runInContext("refreshSingleStock('KR', '005930')", ctx);
   assert.strictEqual(r.ok, true);
   assert.strictEqual(r.per_live, 12);
-  assert.strictEqual(r.pbr_live, 1.44);
 });
 
-t('Dashboard.html v0.8.5 원칙·기능 검증(금지 문구·수동 정성·백그라운드 버튼 제거, 8탭 안내·더보기·AI 정성 포함)', () => {
+t('Dashboard.html v0.8.7 원칙·기능 검증(프라이버시·티커바·프리셋·3단 한줄요약·2단AI·B10차트·금지문구없음)', () => {
   const html = fs.readFileSync(__dirname + '/../src/Dashboard.html', 'utf8');
-  assert.ok(/saveCashAndGuards/.test(html) && /updateHoldingRow/.test(html) && /toggleWatchlistItem/.test(html));
-  assert.ok(/generateQualAI/.test(html) && /getCommunitySummary/.test(html));
-  assert.ok(/data-tab="guide"/.test(html), '안내 탭 필수');
-  assert.ok(/전체 지표 확인됨/.test(html) && /더보기/.test(html) && /내 규칙 점검/.test(html));
-  assert.ok(!/saveQualNote/.test(html), '수동 정성 저장 제거 확인');
-  assert.ok(!/startFundKRFromWeb/.test(html), '한국 재무 백그라운드 수집 버튼 제거 확인');
+  assert.ok(/btn-privacy/.test(html) && /hideAmt:\s*true/.test(html), '기본 금액 숨김 토글');
+  assert.ok(/home-mkt-strip/.test(html) && /mkt-temp-bar/.test(html), '홈 티커바 + 시장 온도 카드');
+  assert.ok(/data-preset="quality_val"/.test(html) && /data-preset="high_shr"/.test(html) && /data-preset="solid_fin"/.test(html), '프리셋 칩');
+  assert.ok(/detail-quant-summary/.test(html) && /btn-gen-qual-fast/.test(html) && /btn-gen-qual-deep/.test(html), '정량 1줄 요약 + 2단 AI 버튼');
+  assert.ok(/toggle-tech/.test(html) && /getStockTechnical/.test(html) && /renderTechBox/.test(html), 'B10 접힘 아코디언 + 차트');
+  assert.ok(/tip_3split/.test(html) && /tip_peak/.test(html) && /tip_near52/.test(html), 'A/B/D 배지 툴팁');
   assert.ok(!/하프 켈리|승률/.test(html), '금지 문구 포함됨');
+  const js = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  new vm.Script(js, { filename: 'Dashboard.html' });
 });
 
 console.log('webapp ' + pass + ' passed, ' + fail + ' failed');

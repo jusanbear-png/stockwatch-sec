@@ -1425,7 +1425,14 @@
     }
 
     function renderDetail() {
-      const s = findScore(state.detailKey) || ((DATA.scoresKR && DATA.scoresKR[0]) || (DATA.scoresUS && DATA.scoresUS[0]));
+      let s = findScore(state.detailKey);
+      if (!s && state.detailKey) {
+        // v0.8.9e: 점수 표에 없는 보유·관심 종목(ETF·목록 밖)을 누르면 다른 종목(점수 표 첫 줄)이 열리던 문제 수정
+        const [mk0, cd0] = String(state.detailKey).split(':');
+        const own = (DATA.holdings || []).find((x) => x.key === state.detailKey) || (DATA.watchlist || []).find((x) => x.key === state.detailKey);
+        if (own && mk0 && cd0) s = { market: mk0, code: cd0, name: own.name || cd0, major: own.major || '기타', sector: '', type: '', total: null, total_known: null, total_max: null, na_filled: [], notScored: true };
+      }
+      if (!s) s = ((DATA.scoresKR && DATA.scoresKR[0]) || (DATA.scoresUS && DATA.scoresUS[0]));
       if (!s) { renderSplit3Panel(state.detailKey); return; }
       const changed = state.detailKey !== (s.market + ':' + s.code);
       state.detailKey = s.market + ':' + s.code;
@@ -1454,7 +1461,9 @@
 
       const naArr = Array.isArray(s.na_filled) ? s.na_filled : [];
       const naCnt = naArr.length;
-      document.getElementById('detail-fill-badge').innerHTML = naCnt
+      document.getElementById('detail-fill-badge').innerHTML = s.notScored
+        ? '<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-stone-100 border border-stone-300 text-stone-700 tip-trigger" data-tip="재무 점수 표(한국 401·미국 988종목)에 없는 종목이에요(ETF·목록 밖). 아래 재무 칸은 N/A가 정상이고, 손절·3분해·기술적 분석은 그대로 볼 수 있어요.">재무 점수 대상 아님</span>'
+        : naCnt
         ? '<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 border border-amber-200 text-amber-900 tip-trigger" data-tip="공시 자료가 없는 조건(' + escHtml(naArr.join(', ')) + ')은 0점 대신 같은 업종 중앙값으로 채워 총점을 계산했어요.">중앙값 채움 ' + naCnt + '개</span>'
         : '<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-50 border border-emerald-200 text-emerald-800 tip-trigger" data-tip="all_known">전체 지표 확인됨</span>';
       document.getElementById('detail-take').innerHTML = '<span class="tip-trigger" data-tip="업종 코드: ' + escHtml(s.sector || 'N/A') + '">' + escHtml(s.major || '기타') + '</span> · <span class="tip-trigger" data-tip="b_known">확정</span> ' + fmtFix(s.total_known, 1) + ' / <span class="tip-trigger" data-tip="b_max">상한</span> ' + fmtFix(s.total_max, 1) + ' · 기준일 ' + escHtml(s.mcap_asof || 'N/A');
@@ -1831,12 +1840,14 @@
 
       const hs = (DATA.holdings || []).map((h) => {
         const mult = h.market === 'US' ? fx : 1;
-        const valKrw = (h.price || 0) * h.qty * mult;
+        const noPrice = !isNum(h.price);   // v0.8.9d: 현재가가 없으면 평가액을 0으로 빼지 않고 매수가로 대신 계산하고 표시
+        const valKrw = (noPrice ? (h.buy_price || 0) : h.price) * h.qty * mult;
         const costKrw = (h.buy_price || 0) * h.qty * mult;
         const riskKrw = (isNum(h.price) && isNum(h.stop_price)) ? Math.max(0, h.price - h.stop_price) * h.qty * mult : 0;
         const vsBuy = (isNum(h.price) && h.buy_price > 0) ? ((h.price - h.buy_price) / h.buy_price) * 100 : null;
-        return Object.assign({}, h, { valKrw, costKrw, riskKrw, vsBuy });
+        return Object.assign({}, h, { valKrw, costKrw, riskKrw, vsBuy, noPrice });
       });
+      const noPriceList = hs.filter((h) => h.noPrice);
       const stockTotal = hs.reduce((a, b) => a + b.valKrw, 0);
       const costTotal = hs.reduce((a, b) => a + b.costKrw, 0);
       const riskTotal = hs.reduce((a, b) => a + b.riskKrw, 0);
@@ -1854,6 +1865,16 @@
         ['현금 비중', maskAmt(cashPct.toFixed(1) + '%'), '원화 ' + won(cashKrwWon) + ' · 달러 ' + maskAmt('$' + Math.round(cashUsd).toLocaleString()), 'text-[#1d4ed8]']
       ].map(([l, b, n, c]) => '<div class="card p-4"><div class="text-xs text-stone-500">' + l + '</div><div class="text-lg sm:text-xl font-semibold tnum mt-1 ' + c + '">' + b + '</div><div class="text-[11px] text-stone-400 mt-1">' + n + '</div></div>').join('');
 
+      if (noPriceList.length) {
+        document.getElementById('hp-summary-cards').insertAdjacentHTML('beforeend', '<div class="col-span-2 lg:col-span-4 rounded-lg border border-[#f3d9a4] bg-[#fffdf5] px-3 py-2 text-[11px] text-[#8a4d00]">현재가를 못 불러온 보유 종목: ' + noPriceList.map((h) => '<strong>' + escHtml(h.name) + '</strong> <button type="button" class="underline" data-fix-ex="' + escHtml(h.key) + '">거래소 자동 확인</button>').join(' · ') + ' — 평가액은 매수가로 대신 계산했고, 손절 감소액에서는 빠졌어요. 방금 추가했다면 1~2분 뒤 새로고침해 보세요. 이 종목은 장 마감 손절 판정도 "시세 없음"으로 보류돼요.</div>');
+        document.querySelectorAll('[data-fix-ex]').forEach((b) => { b.onclick = () => {
+          const [mk, cd] = b.dataset.fixEx.split(':'); b.disabled = true; b.textContent = '확인 중...';
+          google.script.run
+            .withSuccessHandler((r) => { b.disabled = false; b.textContent = '거래소 자동 확인'; showToast((r && r.message) || '확인 실패'); if (r && r.changed) setTimeout(() => loadAll(false), 1500); })
+            .withFailureHandler((e) => { b.disabled = false; b.textContent = '거래소 자동 확인'; showToast('확인 오류: ' + (e && e.message ? e.message : e)); })
+            .fixHoldingExchange(mk, cd);
+        }; });
+      }
       const overAmtN = maxPosWon ? hs.filter((h) => h.valKrw > maxPosWon).length : 0;
       const maxHitVal = grandTotal > 0 ? Math.max(0, ...hs.map((h) => (h.riskKrw / grandTotal) * 100)) : 0;
       document.getElementById('hp-rule-tiles').innerHTML = [
@@ -1895,7 +1916,7 @@
           '<td class="py-2 px-1.5 whitespace-nowrap">' + (state.hideAmt ? '<span class="text-stone-600">' + (escHtml(h.buy_date) || '<span class="text-[#a65d00]">미입력</span>') + '</span>' : '<input id="hd-' + i + '" type="date" max="' + todayYmd() + '" value="' + escHtml(h.buy_date || '') + '" class="px-1.5 py-0.5 bg-[#faf9f7] border rounded ' + (h.buy_date ? 'border-[#dfddd6]' : 'border-[#f3d9a4] bg-[#fffdf5]') + '" />') + '</td>' +
           '<td class="py-2 px-1.5 text-right">' + (state.hideAmt ? '<span class="text-stone-400 select-none">••••</span>' : '<input id="hq-' + i + '" type="number" min="0" value="' + h.qty + '" class="w-16 text-right px-1.5 py-0.5 bg-[#faf9f7] border border-[#dfddd6] rounded" />') + '</td>' +
           '<td class="py-2 px-1.5 text-right">' + (state.hideAmt ? '<span class="text-stone-400 select-none">••••</span>' : '<input id="hb-' + i + '" type="number" min="0" step="' + (h.market === 'KR' ? 500 : 0.1) + '" value="' + (h.buy_price ?? '') + '" class="w-24 text-right px-1.5 py-0.5 bg-[#faf9f7] border border-[#dfddd6] rounded" />') + '</td>' +
-          '<td class="py-2 px-1.5 text-right whitespace-nowrap">' + fmtPrice(h.market, h.price) + '</td>' +
+          '<td class="py-2 px-1.5 text-right whitespace-nowrap">' + (h.noPrice ? '<span class="text-[#a65d00] tip-trigger" data-tip="현재가를 못 불러왔어요. 방금 추가했다면 잠시 뒤 새로고침, 계속 비면 거래소를 확인해 주세요.">현재가 없음</span>' : fmtPrice(h.market, h.price)) + '</td>' +
           '<td class="py-2 px-1.5 text-right whitespace-nowrap font-medium ' + vsBuyCls(h) + '">' + vsBuyTxt(h) + '</td>' +
           '<td class="py-2 px-1.5 text-right text-stone-600 whitespace-nowrap">' + maskAmt(fmtPrice(h.market, h.stop_price)) + '</td>' +
           '<td class="py-2 px-1.5 text-right whitespace-nowrap">' + (isNum(h.atr_mult) ? '×' + h.atr_mult.toFixed(1) : 'N/A') + '</td>' +
@@ -1908,7 +1929,7 @@
         '<div class="rounded-xl border border-[#e5e4de] bg-[#faf9f7] p-3.5 space-y-2.5 text-xs tnum">' +
           '<div class="flex items-center justify-between gap-2">' +
             '<div class="font-semibold text-stone-900 cursor-pointer" data-open-detail="' + escHtml(h.key) + '">' + escHtml(h.name) + ' ' + mktBadge(h.market) + ((isNum(h.vsBuy) && h.vsBuy <= -20) ? ' <button type="button" class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#fff6e6] text-[#a65d00] border border-[#f3d9a4] hover:bg-[#ffecd0] cursor-pointer tip-trigger" data-tip="tip_3split" data-open-split3="' + escHtml(h.key) + '">3분해 재점검</button>' : '') + '</div>' +
-            '<div class="text-right"><span class="font-semibold">' + fmtPrice(h.market, h.price) + '</span> <span class="' + vsBuyCls(h) + '">' + (!isNum(h.vsBuy) ? '' : vsBuyTxt(h)) + '</span></div>' +
+            '<div class="text-right"><span class="font-semibold">' + (h.noPrice ? '<span class="text-[#a65d00]">현재가 없음</span>' : fmtPrice(h.market, h.price)) + '</span> <span class="' + vsBuyCls(h) + '">' + (!isNum(h.vsBuy) ? '' : vsBuyTxt(h)) + '</span></div>' +
           '</div>' +
           '<div class="flex justify-between text-[11px] text-stone-500"><span>손절가: ' + maskAmt(fmtPrice(h.market, h.stop_price)) + '</span><span>손절선까지(하루 변동폭): ' + (isNum(h.atr_mult) ? '×' + h.atr_mult.toFixed(1) : 'N/A') + '</span></div>' +
           (state.hideAmt
@@ -2177,6 +2198,7 @@
         if (refOk) t = '참고값 ' + roundP(bp - a.atrMult * a.atr).toLocaleString() + ' = 매수가 − ' + a.atrMult + '×ATR' + a.atrN + '(' + roundP(a.atr).toLocaleString() + '). 손절 자동 상향과 같은 식이에요. 정하는 건 본인이에요.';
         else if (bp > 0) t = 'ATR(하루 변동폭) 자료가 없어 참고값을 못 냈어요. 직접 넣어 주세요.';
         if (st > 0 && bp > 0 && st >= bp) t += ' ⚠ 손절가가 매수가 이상이에요. 오래 보유해 손절가를 올려 둔 종목이 아니면 다시 확인해 주세요.';
+        if (st > 0 && isNum(a.lastPrice) && st >= a.lastPrice) t += ' ⚠ 지금가(' + a.lastPrice.toLocaleString() + ')가 손절가 이하예요. 오늘 장 마감 판정에서 바로 손절 조건 메일이 갈 수 있어요.';
         $('ah-hint').textContent = t;
         $('ah-ref').disabled = !refOk;
       };
@@ -2193,11 +2215,13 @@
             $('ah-code').value = r.code;
             if (!$('ah-name').value && r.name) $('ah-name').value = r.name;
             fillEx(r.market, r.exchange || (r.market === 'KR' ? 'KRX' : ''));
-            state.addHold = { atr: r.atr, atrN: r.atrN, atrMult: r.atrMult };
+            state.addHold = { atr: r.atr, atrN: r.atrN, atrMult: r.atrMult, lastPrice: r.lastPrice, quoteOk: r.quoteOk, quoteChecked: r.quoteChecked, quoteEx: r.exchange };
             refreshHint();
             if (r.alreadyOpen) msg('이미 보유 중이에요. 저장하면 추가 매수로 합칠지 물어봐요.', true);
+            else if (r.quoteChecked && !r.quoteOk) msg('현재가를 못 찾았어요(코드·거래소 확인). 이대로 저장하면 매일 손절 판정이 "시세 없음"으로 보류돼요.', true);
+            else if (r.listedExchange && r.exchange && r.listedExchange !== r.exchange) msg('✓ 목록상 거래소는 ' + r.listedExchange + '인데 현재가는 ' + r.exchange + '로 불러와져서 ' + r.exchange + '로 골랐어요.');
             else if (r.market === 'US' && !r.exchange) msg('거래소를 직접 골라 주세요(현재가 조회에 필요해요).', true);
-            else msg(r.found ? '✓ 찾았어요' : '목록에 없는 종목이에요. 이름·거래소를 직접 확인해 주세요.', !r.found);
+            else msg((r.found ? '✓ 찾았어요' : '목록에 없는 종목이에요. 이름을 직접 확인해 주세요.') + (isNum(r.lastPrice) ? ' · 지금가 ' + r.lastPrice.toLocaleString() : ''), !r.found);
           })
           .withFailureHandler((e) => msg('조회 오류: ' + (e && e.message ? e.message : e), true))
           .lookupHoldingCandidate(mkt, code);
@@ -2233,7 +2257,12 @@
           .withFailureHandler((e) => { btn.disabled = false; btn.textContent = '시트에 저장'; msg('저장 오류: ' + (e && e.message ? e.message : e), true); })
           .addHoldingRow(payload);
       };
-      $('ah-save').onclick = () => send(false);
+      $('ah-save').onclick = () => {
+        const a = state.addHold || {};
+        if (a.quoteChecked && !a.quoteOk && !confirm('현재가를 못 찾은 종목이에요.\n이대로 저장하면 현재가·손절 판정이 비어요(매일 "시세 확인 필요" 메일).\n그래도 저장할까요?')) return;
+        if (a.quoteEx && $('ah-ex').value !== a.quoteEx && !confirm('현재가가 확인된 거래소는 ' + a.quoteEx + '예요. 다른 거래소(' + $('ah-ex').value + ')로 저장할까요?')) return;
+        send(false);
+      };
       fillEx(p.market || 'KR', p.market === 'US' ? '' : 'KRX');
       if (p.market) $('ah-mkt').value = p.market;
       if (p.code) { $('ah-code').value = p.code; $('ah-name').value = p.name || ''; find(); }

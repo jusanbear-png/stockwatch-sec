@@ -128,10 +128,13 @@ function gicsSectorUS_(sic, code, name) {
     'NEE': '유틸리티', 'SO': '유틸리티', 'DUK': '유틸리티', 'CEG': '유틸리티',
     'PLD': '부동산', 'AMT': '부동산', 'EQIX': '부동산', 'SPG': '부동산', 'O': '부동산'
   };
+  var cDash = c.replace(/\./g, '-');
   if (usOverride[c]) return usOverride[c];
+  if (usOverride[cDash]) return usOverride[cDash];   // v0.8.9e: BRK.B처럼 점으로 적은 티커
   if (/REIT|REAL ESTATE|REALTY|PROPERTIES/i.test(nm)) return '부동산';
   var s4 = String(sic || '').slice(0, 4);
   var p2 = s4.slice(0, 2);
+  if (!s4) return '기타';   // v0.8.9e: 업종 코드가 없으면 산업재로 단정하지 않음(3분해·섹터 비중 오표시 방지)
   if (/^(357|366|367|737)/.test(s4) || p2 === '36') return '정보기술(IT)';
   if (/^(48|78|79|27)/.test(p2) || s4 === '7311') return '커뮤니케이션 서비스';
   if (/^(283|384|382|80)/.test(s4) || p2 === '80') return '헬스케어';
@@ -608,6 +611,56 @@ function validYmd_(v, todayYmd) {
   return s;
 }
 
+/**
+ * v0.8.9e: 매도 마감·새 보유 추가 때 그 종목의 지난 손절 충족 상태(stop_alert_date·stop_at_breach)를 지운다.
+ * 지우지 않으면 같은 종목을 다시 샀을 때 예전 충족일로 "[긴급 손절] 손절 미실행 확인" 메일이 매일 온다(시나리오 시험에서 확인).
+ * 진입 관측 상태(ever_alerted 등)는 건드리지 않는다.
+ */
+function resetStopState_(key) {
+  var sh = ss_().getSheetByName('rule_state');
+  if (!sh || sh.getLastRow() < 2) return false;
+  var head = sh.getRange(1, 1, 1, sh.getLastColumn ? sh.getLastColumn() : APP.SHEETS.rule_state.length).getValues()[0].map(String);
+  var jk = head.indexOf('key'), jd = head.indexOf('stop_alert_date'), jb = head.indexOf('stop_at_breach');
+  if (jk < 0 || jd < 0) return false;
+  var vals = sh.getRange(2, jk + 1, sh.getLastRow() - 1, 1).getValues();
+  for (var i = 0; i < vals.length; i++) {
+    if (String(vals[i][0]) === key) {
+      sh.getRange(i + 2, jd + 1).setValue('');
+      if (jb >= 0) sh.getRange(i + 2, jb + 1).setValue('');
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * v0.8.9e: 보유 추가 전에 GOOGLEFINANCE가 그 거래소:코드로 현재가를 주는지 확인한다(전용 탭 quote_check · 엔진의 quotes 탭과 분리).
+ * 거래소를 잘못 고르면 현재가가 비고 손절 판정이 매일 "시세 없음"으로 보류되므로, 값이 나오는 거래소를 먼저 고르게 한다.
+ */
+function checkGfExchanges_(m, c, exchanges) {
+  var out = [];
+  try {
+    var sh = ss_().getSheetByName('quote_check') || ss_().insertSheet('quote_check');
+    try { if (sh.hideSheet) sh.hideSheet(); } catch (e0) {}
+    var last = sh.getLastRow();
+    if (last > 0) sh.getRange(1, 1, last, 2).clearContent();
+    var rows = exchanges.map(function (ex, i) { return [ex + ':' + c, '=IFERROR(GOOGLEFINANCE($A' + (i + 1) + ',"price"),"")']; });
+    sh.getRange(1, 1, rows.length, 2).setValues(rows);
+    var vals = null;
+    for (var t = 0; t < 4; t++) {
+      SpreadsheetApp.flush();
+      Utilities.sleep(t === 0 ? 1500 : 2000);
+      vals = sh.getRange(1, 1, rows.length, 2).getValues();
+      if (!vals.some(function (r) { return String(r[1]).indexOf('Loading') >= 0; })) break;
+    }
+    exchanges.forEach(function (ex, i) {
+      var p = vals ? numOrNull_(vals[i][1]) : null;
+      out.push({ exchange: ex, price: (p !== null && p > 0) ? p : null });
+    });
+  } catch (e) {}
+  return out;
+}
+
 function clearSplit3Cache_(m, c) {
   try { CacheService.getScriptCache().remove('split3_v1_' + m + '_' + c); } catch (e) {}
 }
@@ -634,7 +687,10 @@ function updateHoldingRow(market, code, qty, buyPrice, stopMethod, buyReason, bu
       if (!bd) return { ok: false, message: '매수일은 오늘 이전 날짜(예: 2026-11-03)로 넣어 주세요.' };
       sh.getRange(rowIdx, hm.buy_date).setValue(bd);
     }
-    if (qty !== undefined && qty !== '' && isFinite(Number(qty)) && Number(qty) >= 0) {
+    if (qty !== undefined && qty !== '' && isFinite(Number(qty)) && Number(qty) === 0) {
+      return { ok: false, message: '수량 0은 저장하지 않아요. 전부 팔았으면 [삭제]를 눌러 매도 마감으로 기록해 주세요(손절 감시도 그때 멈춰요).' };
+    }
+    if (qty !== undefined && qty !== '' && isFinite(Number(qty)) && Number(qty) > 0) {
       sh.getRange(rowIdx, hm.qty).setValue(Number(qty));
     }
     if (buyPrice !== undefined && buyPrice !== '' && isFinite(Number(buyPrice)) && Number(buyPrice) >= 0) {
@@ -676,8 +732,11 @@ function closeHoldingRow(market, code, sellDate, sellPrice) {
     var hm = holdingsHeadMap_(sh);
     var rowIdx = findOpenHoldingRow_(sh, hm, m, c);
     if (!rowIdx) return { ok: false, message: '보유 중인 종목을 찾지 못했습니다.' };
+    var bdOld = hm.buy_date ? fmtDate_(sh.getRange(rowIdx, hm.buy_date).getValue()) : '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(bdOld) && sd < bdOld) return { ok: false, message: '매도일(' + sd + ')이 매수일(' + bdOld + ')보다 앞이에요. 날짜를 확인해 주세요.' };
     sh.getRange(rowIdx, hm.status).setValue('closed');
     if (hm.sell_date) sh.getRange(rowIdx, hm.sell_date).setValue(sd);
+    resetStopState_(m + ':' + c);
     if (hm.sell_price && sp !== null) sh.getRange(rowIdx, hm.sell_price).setValue(sp);
     clearSplit3Cache_(m, c);
     return { ok: true, closedAt: nowLocal_('KR', 'HH:mm:ss'), sellDate: sd };
@@ -694,7 +753,8 @@ function lookupHoldingCandidate(market, code) {
   var m = String(market || 'KR').toUpperCase();
   var c = Lib.normCode(m, code);
   if (!c || (m !== 'KR' && m !== 'US')) return { ok: false, message: '시장과 종목 코드를 확인해 주세요.' };
-  if (m === 'KR' && !/^\d{6}$/.test(c)) return { ok: false, message: '한국 종목 코드는 숫자 6자리예요(예: 005930).' };
+  if (m === 'KR' && !/^[0-9A-Z]{6}$/.test(c)) return { ok: false, message: '한국 종목 코드는 6자리예요(예: 005930, 신규 상장은 영문 섞임 가능).' };
+  if (m === 'US' && !/^[A-Z][A-Z0-9.\-]{0,9}$/.test(c)) return { ok: false, message: '미국 티커를 확인해 주세요(예: AAPL, BRK.B).' };
   var name = '', exchange = '', found = false;
   if (m === 'KR') {
     safeTable_('universe').forEach(function (u) {
@@ -702,7 +762,6 @@ function lookupHoldingCandidate(market, code) {
       found = true; name = String(u.name || '');
       exchange = /KOSDAQ/i.test(String(u.mkt || '')) ? 'KOSDAQ' : 'KRX';
     });
-    if (!exchange) exchange = 'KRX';
   } else {
     safeTable_('scores_us').forEach(function (r) {
       if (!name && Lib.normCode('US', r.code) === c) name = String(r.name || '');
@@ -717,7 +776,14 @@ function lookupHoldingCandidate(market, code) {
   var atrMult = numOrNull_(getSetting_('ATR_MULT', 3)) || 3;
   var atr = null;
   try { atr = computeHoldingAtrMap_([m + ':' + c], atrN)[m + ':' + c] || null; } catch (e) { atr = null; }
-  return { ok: true, market: m, code: c, name: name, exchange: exchange, found: found, alreadyOpen: already, atr: atr, atrN: atrN, atrMult: atrMult };
+  var cands = m === 'KR' ? ['KRX', 'KOSDAQ'] : ['NASDAQ', 'NYSE', 'NYSEARCA', 'NYSEAMERICAN'];
+  if (exchange) cands = [exchange].concat(cands.filter(function (x) { return x !== exchange; }));
+  var listed = exchange;
+  var qc = checkGfExchanges_(m, c, cands);
+  var working = qc.filter(function (q) { return q.price !== null; });
+  var quoteExchange = working.length ? working[0].exchange : '';
+  var lastPrice = working.length ? working[0].price : null;
+  return { ok: true, market: m, code: c, name: name, exchange: quoteExchange || exchange || (m === 'KR' ? 'KRX' : ''), listedExchange: listed, quoteOk: !!working.length, lastPrice: lastPrice, quoteChecked: qc.length > 0, found: found, alreadyOpen: already, atr: atr, atrN: atrN, atrMult: atrMult };
 }
 
 /**
@@ -732,7 +798,8 @@ function addHoldingRow(p) {
   if (m !== 'KR' && m !== 'US') return { ok: false, message: '시장(한국/미국)을 골라 주세요.' };
   var c = Lib.normCode(m, p.code);
   if (!c) return { ok: false, message: '종목 코드를 넣어 주세요.' };
-  if (m === 'KR' && !/^\d{6}$/.test(c)) return { ok: false, message: '한국 종목 코드는 숫자 6자리예요(예: 005930).' };
+  if (m === 'KR' && !/^[0-9A-Z]{6}$/.test(c)) return { ok: false, message: '한국 종목 코드는 6자리예요(예: 005930, 신규 상장은 영문 섞임 가능).' };
+  if (m === 'US' && !/^[A-Z][A-Z0-9.\-]{0,9}$/.test(c)) return { ok: false, message: '미국 티커를 확인해 주세요(예: AAPL, BRK.B).' };
   var today = nowLocal_('KR', 'yyyy-MM-dd');
   var bd = validYmd_(p.buyDate, today);
   if (!bd) return { ok: false, message: '매수일은 오늘 이전 날짜(예: 2026-11-03)로 넣어 주세요.' };
@@ -755,11 +822,13 @@ function addHoldingRow(p) {
       if (p.merge !== true) return { ok: false, exists: true, message: '이미 보유 중인 종목이에요.' };
       var oldQty = Number(sh.getRange(exist, hm.qty).getValue()) || 0;
       var oldBp = Number(sh.getRange(exist, hm.buy_price).getValue()) || 0;
+      if (!(oldQty > 0) || !(oldBp > 0)) return { ok: false, message: '기존 보유 행의 수량이나 평단가가 비어 있어 평단가를 합쳐 계산할 수 없어요. 표에서 기존 수량·평단가를 먼저 저장해 주세요.' };
       var newQty = oldQty + qty;
       var avg = (oldQty * oldBp + qty * bp) / newQty;
       avg = m === 'KR' ? Math.round(avg) : Math.round(avg * 100) / 100;
       sh.getRange(exist, hm.qty).setValue(newQty);
       sh.getRange(exist, hm.buy_price).setValue(avg);
+      if (hm.exchange && ex && String(sh.getRange(exist, hm.exchange).getValue() || '').toUpperCase() !== ex) sh.getRange(exist, hm.exchange).setValue(ex);   // 확인된 거래소로 바로잡기
       clearSplit3Cache_(m, c);
       return { ok: true, merged: true, savedAt: nowLocal_('KR', 'HH:mm:ss') };
     }
@@ -776,9 +845,37 @@ function addHoldingRow(p) {
     var nextRow = Math.max(2, sh.getLastRow() + 1);
     sh.getRange(nextRow, hm.code).setNumberFormat('@');
     sh.getRange(nextRow, 1, 1, hm._width).setValues([row]);
+    resetStopState_(m + ':' + c);
     var dq = ensureDashQuoteRows_(nextRow);
     clearSplit3Cache_(m, c);
     return { ok: true, added: true, row: nextRow, quoteRowsOk: dq.ok, quoteMsg: dq.message || '', savedAt: nowLocal_('KR', 'HH:mm:ss') };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * v0.8.9e: 보유 종목 현재가가 비면 거래소를 다시 확인해 현재가가 나오는 거래소로 바로잡는다(코드·수량·손절가는 그대로).
+ */
+function fixHoldingExchange(market, code) {
+  var m = String(market || '').toUpperCase();
+  var c = Lib.normCode(m, code);
+  var sh = ss_().getSheetByName('holdings');
+  if (!sh || sh.getLastRow() < 2) return { ok: false, message: 'holdings 시트가 없습니다.' };
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { ok: false, message: '다른 작업이 진행 중이에요. 잠시 뒤 다시 눌러 주세요.' };
+  try {
+    var hm = holdingsHeadMap_(sh);
+    var rowIdx = findOpenHoldingRow_(sh, hm, m, c);
+    if (!rowIdx) return { ok: false, message: '보유 중인 종목을 찾지 못했습니다.' };
+    var cur = String(sh.getRange(rowIdx, hm.exchange).getValue() || '').trim().toUpperCase();
+    var cands = m === 'KR' ? ['KRX', 'KOSDAQ'] : ['NASDAQ', 'NYSE', 'NYSEARCA', 'NYSEAMERICAN'];
+    if (cur) cands = [cur].concat(cands.filter(function (x) { return x !== cur; }));
+    var qc = checkGfExchanges_(m, c, cands).filter(function (q) { return q.price !== null; });
+    if (!qc.length) return { ok: false, message: '어느 거래소로도 현재가가 나오지 않아요. 종목 코드가 맞는지 확인해 주세요.' };
+    if (qc[0].exchange === cur) return { ok: true, changed: false, exchange: cur, message: '거래소(' + cur + ')는 맞아요. 시세가 잠시 늦는 것 같아요. 1~2분 뒤 새로고침해 주세요.' };
+    sh.getRange(rowIdx, hm.exchange).setValue(qc[0].exchange);
+    return { ok: true, changed: true, exchange: qc[0].exchange, from: cur, message: '거래소를 ' + (cur || '빈 값') + ' → ' + qc[0].exchange + '로 바로잡았어요. 1~2분 뒤 새로고침하면 현재가가 보여요.' };
   } finally {
     lock.releaseLock();
   }

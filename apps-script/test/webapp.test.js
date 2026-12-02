@@ -281,13 +281,34 @@ t('Dashboard.html v0.8.7 원칙·기능 검증(프라이버시·티커바·프�
   const html = fs.readFileSync(__dirname + '/../src/Dashboard.html', 'utf8');
   assert.ok(/btn-privacy/.test(html) && /hideAmt:\s*true/.test(html), '기본 금액 숨김 토글');
   assert.ok(/home-mkt-strip/.test(html) && /mkt-temp-bar/.test(html), '홈 티커바 + 시장 온도 카드');
-  assert.ok(/data-preset="quality_val"/.test(html) && /data-preset="high_shr"/.test(html) && /data-preset="solid_fin"/.test(html), '프리셋 칩');
+  assert.ok(/data-wprof="value"/.test(html) && /data-wprof="growth"/.test(html) && /data-wprof="garp"/.test(html) && /pick-custom-weights/.test(html), '6종 가중치 정렬+직접조절');
+  assert.ok(/hp-sec-cmp-tbody/.test(html) && /DATA\.sectorStatsKR = sc\.sectorStatsKR/.test(html) && /qualAutoTimer/.test(html), '섹터 참고치 비교·sectorStats 수정·AI 자동실행');
   assert.ok(/detail-quant-summary/.test(html) && /btn-gen-qual-fast/.test(html) && /btn-gen-qual-deep/.test(html), '정량 1줄 요약 + 2단 AI 버튼');
   assert.ok(/toggle-tech/.test(html) && /getStockTechnical/.test(html) && /renderTechBox/.test(html), 'B10 접힘 아코디언 + 차트');
   assert.ok(/tip_3split/.test(html) && /tip_peak/.test(html) && /tip_near52/.test(html), 'A/B/D 배지 툴팁');
   assert.ok(!/하프 켈리|승률/.test(html), '금지 문구 포함됨');
   const js = html.match(/<script>([\s\S]*?)<\/script>/)[1];
   new vm.Script(js, { filename: 'Dashboard.html' });
+});
+
+t('callGeminiJson_: gemini-3.8-flash 503 과부하 시 gemini-3.6-flash 자동 폴백', () => {
+  const origFetch = ctx.UrlFetchApp.fetch;
+  let calls = 0;
+  ctx.UrlFetchApp.fetch = (url, opts) => {
+    calls++;
+    if (/gemini-3\.8-flash/.test(url)) {
+      return { getResponseCode: () => 503, getContentText: () => JSON.stringify({ error: { message: 'This model is currently experiencing high demand.' } }) };
+    }
+    return origFetch(url, opts);
+  };
+  try {
+    const r = vm.runInContext("callGeminiJson_('테스트', false, { deep: false })", ctx);
+    assert.strictEqual(r.ok, true, '503 폴백 성공');
+    assert.strictEqual(r.model, 'gemini-3.6-flash', '3.6-flash로 폴백');
+    assert.ok(calls >= 2);
+  } finally {
+    ctx.UrlFetchApp.fetch = origFetch;
+  }
 });
 
 console.log('webapp ' + pass + ' passed, ' + fail + ' failed');

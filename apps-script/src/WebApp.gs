@@ -811,14 +811,14 @@ function callGeminiJson_(prompt, asJson, opts) {
   var attempts = deep
     ? [
         { model: 'gemini-3.8-flash', think: 'HIGH', search: useSearch },
-        { model: 'gemini-2.5-flash', think: null, search: useSearch },
-        { model: 'gemini-2.5-flash', think: null, search: false },
-        { model: 'gemini-2.0-flash', think: null, search: false }
+        { model: 'gemini-3.8-flash', think: 'HIGH', search: false },
+        { model: 'gemini-3.6-flash', think: 'HIGH', search: false },
+        { model: 'gemini-3.5-flash-lite', think: null, search: false }
       ]
     : [
         { model: 'gemini-3.8-flash', think: 'LOW', search: false },
-        { model: 'gemini-2.5-flash', think: null, search: false },
-        { model: 'gemini-2.0-flash', think: null, search: false }
+        { model: 'gemini-3.6-flash', think: 'LOW', search: false },
+        { model: 'gemini-3.5-flash-lite', think: null, search: false }
       ];
 
   var lastErr = '알 수 없는 오류';
@@ -848,7 +848,7 @@ function callGeminiJson_(prompt, asJson, opts) {
           detail = ej && ej.error && ej.error.message ? String(ej.error.message) : '';
         } catch (e2) {}
         lastErr = 'Gemini API 오류(' + code + ', ' + at.model + '): ' + Lib.maskKeys(detail || '키·할당량을 확인해 주세요.');
-        if (i + 1 < attempts.length && (code === 400 || code === 404 || code === 429 || code >= 500)) continue;
+        if (i + 1 < attempts.length && (code === 400 || code === 404 || code === 429 || code >= 500 || (at.search && code === 403))) continue;
         return { ok: false, message: lastErr };
       }
       var parsed = JSON.parse(txt);

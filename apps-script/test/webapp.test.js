@@ -503,5 +503,148 @@ t('v0.8.9b F: 기술적 분석 oneLine 모든 분기에 행동 조언 표현 없
   assert.ok(html.includes('섹터 흐름 AI 요약') && !html.includes('매수·매도가 몰리는지'), 'E 버튼·D 문구 반영');
 });
 
+t('v0.8.9b H: company_brief 저장 행 길이·manual 보호·AI 실패 업종명 대체·개인정보 미전송·금지어 없음', () => {
+  const origFetch = ctx.UrlFetchApp.fetch;
+  let sentPayloads = [];
+  ctx.UrlFetchApp.fetch = (url, opts) => {
+    if (/generativelanguage\.googleapis\.com/.test(url)) {
+      sentPayloads.push(String(opts && opts.payload || ''));
+      return {
+        getResponseCode: () => 200,
+        getContentText: () => JSON.stringify({
+          candidates: [{ content: { parts: [{ text: '메모리 반도체와 스마트폰·가전을 만들어 파는 회사예요.' }] } }]
+        })
+      };
+    }
+    return origFetch(url, opts);
+  };
+  try {
+    const b1 = vm.runInContext("getCompanyBrief('KR', '005930', '예시전자')", ctx);
+    assert.strictEqual(b1.ok, true);
+    assert.strictEqual(b1.source, 'ai');
+    assert.ok(!/유망|저평가|매수|매도|추천/.test(b1.brief), '평가·매매 표현 없음');
+    const sh = main.getSheetByName('company_brief');
+    const hdr = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+    const row = sh.getRange(2, 1, 1, hdr.length).getValues()[0];
+    assert.strictEqual(row.length, 6, '저장 행 길이 = 머리글 6칸');
+    assert.strictEqual(row[1], '005930', '한국 6자리 코드 유지');
+
+    const sentAll = sentPayloads.join('\n');
+    assert.ok(!/76000|6000000|SECRET_GEMINI|me@example\.com/.test(sentAll), '보유 평단가·현금·키·이메일 미전송');
+
+    const cntBefore = sentPayloads.length;
+    const b2 = vm.runInContext("getCompanyBrief('KR', '005930', '예시전자')", ctx);
+    assert.strictEqual(sentPayloads.length, cntBefore, '180일 이내 캐시 시트 재사용(AI 호출 0회)');
+    assert.strictEqual(b2.brief, b1.brief);
+
+    sh.getRange(2, 4, 1, 3).setValues([['사용자가 직접 적은 회사 설명이에요.', 'manual', '2020-01-01']]);
+    const bMan = vm.runInContext("getCompanyBrief('KR', '005930', '예시전자')", ctx);
+    assert.strictEqual(bMan.source, 'manual');
+    assert.strictEqual(bMan.brief, '사용자가 직접 적은 회사 설명이에요.');
+    assert.strictEqual(sentPayloads.length, cntBefore, 'manual 행은 AI 호출 없음');
+
+    ctx.UrlFetchApp.fetch = (url, opts) => {
+      if (/generativelanguage\.googleapis\.com/.test(url)) {
+        return { getResponseCode: () => 503, getContentText: () => JSON.stringify({ error: { message: 'overloaded' } }) };
+      }
+      return origFetch(url, opts);
+    };
+    const bFail = vm.runInContext("getCompanyBrief('US', 'AAPL', 'Apple')", ctx);
+    assert.strictEqual(bFail.ok, true);
+    assert.strictEqual(bFail.source, 'sector');
+    assert.ok(bFail.brief && !/오류|실패|503|overloaded/.test(bFail.brief), 'AI 실패 시 오류 문구 대신 업종명 대체: ' + bFail.brief);
+  } finally {
+    ctx.UrlFetchApp.fetch = origFetch;
+  }
+});
+
+t('v0.8.9b I: watchTrendGroup_ 5그룹 분류 및 ④ 미확인 시 ⚡ 승격 금지', () => {
+  const gObs = vm.runInContext("watchTrendGroup_({near52:true,sma200Rising:true,sma150Above200:true,nearAth:true,volSurge:true}, true)", ctx);
+  assert.strictEqual(gObs, 'obs');
+  const gNoAth = vm.runInContext("watchTrendGroup_({near52:true,sma200Rising:true,sma150Above200:true,nearAth:null,volSurge:true}, true)", ctx);
+  assert.strictEqual(gNoAth, 'up', '④ nearAth가 null이면 entryNow가 true여도 ⚡(obs)로 올리지 않음');
+  const gUp = vm.runInContext("watchTrendGroup_({near52:true,sma200Rising:true,sma150Above200:true,nearAth:false,volSurge:false}, false)", ctx);
+  assert.strictEqual(gUp, 'up');
+  const gMid2 = vm.runInContext("watchTrendGroup_({near52:true,sma200Rising:true,sma150Above200:false,nearAth:null,volSurge:false}, false)", ctx);
+  assert.strictEqual(gMid2, 'mid');
+  const gMid1 = vm.runInContext("watchTrendGroup_({near52:false,sma200Rising:false,sma150Above200:true,nearAth:null,volSurge:false}, false)", ctx);
+  assert.strictEqual(gMid1, 'mid');
+  const gDown = vm.runInContext("watchTrendGroup_({near52:false,sma200Rising:false,sma150Above200:false,nearAth:false,volSurge:false}, false)", ctx);
+  assert.strictEqual(gDown, 'down');
+  const gWait = vm.runInContext("watchTrendGroup_({near52:true,sma200Rising:null,sma150Above200:true,nearAth:null,volSurge:null}, false)", ctx);
+  assert.strictEqual(gWait, 'wait');
+});
+
+t('v0.8.9b I: getWatchTrends 시트 우선·야후 폴백+6시간 캐시·빈 관심종목·Dashboard 그룹/배지', () => {
+  const wl = main.getSheetByName('watchlist');
+  const rs = main.getSheetByName('rule_state');
+  const origWlData = wl.data.map(r => r.slice());
+  const origRsData = rs.data.map(r => r.slice());
+
+  const origFetch = ctx.UrlFetchApp.fetch;
+  const origFetchAll = ctx.UrlFetchApp.fetchAll;
+  try {
+    // 1) 빈 관심 종목
+    wl.data = [origWlData[0].slice()];
+    const emptyRes = vm.runInContext('getWatchTrends()', ctx);
+    assert.strictEqual(emptyRes.ok, true);
+    assert.strictEqual(Object.keys(emptyRes.items).length, 0, '관심 종목 0개면 빈 객체 반환');
+
+    // 2) 시트 우선(KR:005930) + 야후 폴백(US:MSFT) + 해제 종목 제외(US:NVDA)
+    // watchlist: ['market','exchange','code','name','added_date','reason','status','removed_date','removed_reason','ath_manual','ath_source']
+    wl.data = [
+      origWlData[0].slice(),
+      ['KR', 'KRX', '005930', '예시전자', '2026-11-01', '실적 관찰', 'active', '', '', '', ''],
+      ['US', 'NASDAQ', 'MSFT', 'Microsoft', '2026-11-02', '추세 관찰', 'active', '', '', '', ''],
+      ['US', 'NASDAQ', 'NVDA', 'Nvidia', '2026-11-03', '해제됨', 'removed', '2026-11-10', '', '', '']
+    ];
+    // rule_state: ['key','state','entry_now','ever_alerted','off_count','last_entry_alert','stop_alert_date','last_eval','detail','stop_at_breach']
+    rs.data = [
+      origRsData[0].slice(),
+      ['KR:005930', '진입', 'TRUE', 'TRUE', 0, '2026-12-01', '', '2026-12-01', JSON.stringify({ near52: true, sma200Rising: true, sma150Above200: true, nearAth: true, volSurge: true }), '']
+    ];
+
+    const n = 250;
+    const tsArr = Array.from({ length: n }, (_, i) => 1700000000 + i * 86400);
+    const closeArr = Array.from({ length: n }, (_, i) => 100 + i * 0.5);
+    const volArr = Array.from({ length: n }, (_, i) => i === n - 1 ? 3000000 : 1000000);
+    const yahooPayload = JSON.stringify({
+      chart: { result: [{ timestamp: tsArr, meta: { fiftyTwoWeekHigh: 230 }, indicators: { quote: [{ close: closeArr, volume: volArr }] } }] }
+    });
+
+    const fetchedUrls = [];
+    ctx.UrlFetchApp.fetch = (url) => {
+      fetchedUrls.push(String(url));
+      return { getResponseCode: () => 200, getContentText: () => yahooPayload };
+    };
+    ctx.UrlFetchApp.fetchAll = (reqs) => reqs.map((r) => {
+      fetchedUrls.push(String(r.url));
+      return { getResponseCode: () => 200, getContentText: () => yahooPayload };
+    });
+
+    const r1 = vm.runInContext('getWatchTrends()', ctx);
+    assert.strictEqual(r1.ok, true);
+    assert.strictEqual(r1.items['KR:005930'].src, 'sheet', 'rule_state.detail 있으면 시트 우선');
+    assert.strictEqual(r1.items['KR:005930'].group, 'obs');
+    assert.strictEqual(r1.items['US:MSFT'].src, 'yahoo', 'rule_state.detail 없으면 야후 폴백');
+    assert.strictEqual(r1.items['US:MSFT'].group, 'up', 'ath_manual 없어 ④ null이므로 obs 아닌 up');
+    assert.strictEqual(fetchedUrls.length, 1, '시트 종목은 야후 미호출, MSFT만 1회 호출');
+    assert.ok(/MSFT/.test(fetchedUrls[0]));
+
+    const r2 = vm.runInContext('getWatchTrends()', ctx);
+    assert.strictEqual(fetchedUrls.length, 1, '6시간 캐시 재사용으로 두 번째 호출 시 야후 0회');
+    assert.strictEqual(r2.items['US:MSFT'].group, 'up');
+
+    const html = fs.readFileSync(__dirname + '/../src/Dashboard.html', 'utf8');
+    assert.ok(html.includes('진입 조건 관측 ⚡') && html.includes('관찰 분류예요. 매수 신호가 아니에요.'), 'Dashboard.html 그룹명·관찰 안내 문구 존재');
+    assert.ok(html.includes('loadWatchTrendsIfNeeded') && html.includes('trendBadgeHtml'), 'Dashboard.html 관심 흐름 비동기 로더·배지 존재');
+  } finally {
+    ctx.UrlFetchApp.fetch = origFetch;
+    ctx.UrlFetchApp.fetchAll = origFetchAll;
+    wl.data = origWlData;
+    rs.data = origRsData;
+  }
+});
+
 console.log('webapp ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

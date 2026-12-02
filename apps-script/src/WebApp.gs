@@ -1438,3 +1438,277 @@ function getMarketBriefingAI(market) {
   }
   return out;
 }
+
+/** v0.8.9b H: 종목 한 줄 소개 저장(머리글 이름 기준, 한국 코드 텍스트 서식 선적용, manual 보호) */
+function saveCompanyBrief_(market, code, name, brief, source) {
+  var m = String(market || 'KR').toUpperCase();
+  var c = Lib.normCode(m, code);
+  var src = String(source || 'ai');
+  var lock = LockService.getScriptLock();
+  var locked = false;
+  try { locked = lock.tryLock(10000); } catch (e) {}
+  try {
+    var sh = ensureSheetLocal_('company_brief');
+    var head = APP.SHEETS.company_brief;
+    var lastCol = Math.max(sh.getLastColumn(), head.length);
+    var hdr = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (x) { return String(x || '').trim(); });
+    if (hdr.indexOf('brief') < 0) {
+      sh.getRange(1, 1, 1, head.length).setValues([head]);
+      hdr = head.slice();
+    }
+    var colOf = function (k) { return hdr.indexOf(k); };
+    var iM = colOf('market'), iC = colOf('code'), iSrc = colOf('source'), iBr = colOf('brief'), iUp = colOf('updated_at');
+    var today = nowLocal_('KR', 'yyyy-MM-dd');
+    var target = 0;
+    var lastRow = sh.getLastRow();
+    if (lastRow >= 2) {
+      var vals = sh.getRange(2, 1, lastRow - 1, hdr.length).getValues();
+      for (var i = 0; i < vals.length; i++) {
+        if (String(vals[i][iM] || '').toUpperCase() === m && Lib.normCode(m, vals[i][iC]) === c) {
+          if (String(vals[i][iSrc] || '').toLowerCase() === 'manual' && src !== 'manual') {
+            return {
+              ok: true, protected: true, key: m + ':' + c,
+              brief: String(vals[i][iBr] || ''), source: 'manual',
+              updated_at: fmtDate_(vals[i][iUp])
+            };
+          }
+          target = i + 2;
+          break;
+        }
+      }
+    }
+    var rec = {
+      market: m, code: c, name: String(name || c),
+      brief: String(brief || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 120),
+      source: src, updated_at: today
+    };
+    var row = hdr.map(function (h) { return rec.hasOwnProperty(h) ? rec[h] : ''; });
+    var rIdx = target || (lastRow + 1);
+    if (m === 'KR' && iC >= 0) {
+      sh.getRange(rIdx, iC + 1, 1, 1).setNumberFormat('@');
+    }
+    sh.getRange(rIdx, 1, 1, hdr.length).setValues([row]);
+    return { ok: true, key: m + ':' + c, brief: rec.brief, source: src, updated_at: today };
+  } finally {
+    if (locked) { try { lock.releaseLock(); } catch (e) {} }
+  }
+}
+
+/** v0.8.9b H: 종목 상세 — 어떤 회사인지 한 줄 소개 조회·생성(180일 갱신·manual 보호·실패 시 업종명 대체) */
+function getCompanyBrief(market, code, name) {
+  var m = String(market || 'KR').toUpperCase();
+  var c = Lib.normCode(m, code);
+  var nm = String(name || c);
+  var key = m + ':' + c;
+
+  var rows = safeTable_('company_brief');
+  var existing = null;
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].market || '').toUpperCase() === m && Lib.normCode(m, rows[i].code) === c) {
+      existing = rows[i];
+      break;
+    }
+  }
+  if (existing && String(existing.brief || '').trim()) {
+    var exSrc = String(existing.source || 'ai').toLowerCase();
+    var exUp = fmtDate_(existing.updated_at);
+    if (exSrc === 'manual') {
+      return { ok: true, key: key, brief: String(existing.brief).trim(), source: 'manual', updated_at: exUp };
+    }
+    var ageDays = 999;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(exUp)) {
+      var dt = new Date(exUp + 'T00:00:00Z');
+      if (isFinite(dt.getTime())) ageDays = Math.floor((Date.now() - dt.getTime()) / 86400000);
+    }
+    if (ageDays < 180) {
+      return { ok: true, key: key, brief: String(existing.brief).trim(), source: exSrc || 'ai', updated_at: exUp };
+    }
+  }
+
+  var tabName = m === 'US' ? 'scores_us' : 'scores';
+  var scRow = safeTable_(tabName).filter(function (r) { return Lib.normCode(m, r.code) === c; })[0] || {};
+  var major = m === 'KR'
+    ? gicsSectorKR_(String(scRow.sector || ''), c, nm)
+    : gicsSectorUS_(String(scRow.sector || ''), c, nm);
+  var qualRow = safeTable_('qual').filter(function (r) {
+    return String(r.market || '').toUpperCase() === m && Lib.normCode(m, r.code) === c;
+  })[0] || {};
+  var revMix = String(qualRow.rev_mix || '').trim();
+
+  var fallback = { ok: true, key: key, brief: major || '업종 정보 확인 중', source: 'sector', updated_at: '' };
+  var hasKey = Boolean(String(props_().getProperty('GEMINI_API_KEY') || '').trim());
+  if (!hasKey) return fallback;
+
+  var promptLines = [
+    '아래 회사가 무엇을 팔고 어떻게 돈을 버는지 사실만 한국어 해요체 1문장(80자 안팎)으로 설명해라.',
+    '규칙: 좋다·나쁘다·싸다·유망하다·저평가·추천·매수·매도 같은 평가나 주가·전망 표현은 절대 넣지 마라. 따옴표나 마크다운 없이 문장 하나만 반환해라.',
+    '종목명: ' + nm + ' (' + m + ':' + c + ')',
+    '업종: ' + (major || '미상')
+  ];
+  if (revMix) promptLines.push('참고 사업 구성: ' + revMix.slice(0, 180));
+
+  var res = callGeminiJson_(promptLines.join('\n'), false, { deep: false, useSearch: false, liteFirst: true, label: 'brief_co' });
+  if (!res || !res.ok || !res.text) return fallback;
+  var txt = String(res.text).replace(/^["'「『\s]+|["'」』\s]+$/g, '').replace(/[\r\n]+/g, ' ').trim();
+  if (!txt || /유망|저평가|매수|매도|추천/.test(txt)) return fallback;
+  return saveCompanyBrief_(m, c, nm, txt, 'ai');
+}
+
+/** v0.8.9b I: 관심 종목 주가 흐름 5그룹 분류 순수 함수 */
+function watchTrendGroup_(checks, entryNow) {
+  var c = checks || {};
+  var isEntryTrue = (entryNow === true || String(entryNow || '').toUpperCase() === 'TRUE');
+  var all5True = (c.near52 === true && c.sma200Rising === true && c.sma150Above200 === true && c.nearAth === true && c.volSurge === true);
+  // ④ 사상 최고가 조건이 미확인(null/undefined)이면 ⚡로 올리지 않고 상승 흐름에 둔다
+  if (all5True || (isEntryTrue && c.nearAth === true)) return 'obs';
+  var core = [c.near52, c.sma200Rising, c.sma150Above200];
+  for (var i = 0; i < core.length; i++) {
+    if (typeof core[i] !== 'boolean') return 'wait';
+  }
+  var yesCnt = core.filter(function (x) { return x === true; }).length;
+  if (yesCnt === 3) return 'up';
+  if (yesCnt >= 1) return 'mid';
+  return 'down';
+}
+
+/** v0.8.9b I: 활성 관심 종목별 주가 흐름 판정(1순위 rule_state.detail, 2순위 야후 1년 일봉 + 6시간 캐시) */
+function getWatchTrends() {
+  var wlRows = safeTable_('watchlist').filter(function (r) {
+    return String(r.status || 'active').toLowerCase() === 'active' && r.code;
+  });
+  if (!wlRows.length) return { ok: true, items: {}, updatedAt: nowLocal_('KR', 'HH:mm') };
+
+  var rsByKey = {};
+  safeTable_('rule_state').forEach(function (r) { if (r.key) rsByKey[String(r.key)] = r; });
+  var uniByCode = {};
+  safeTable_('universe').forEach(function (u) {
+    if (u.code) uniByCode[Lib.normCode('KR', u.code)] = u;
+  });
+
+  var opts = {
+    nearHigh: numOrNull_(getSetting_('NEAR_HIGH_52W', 0.75)) || 0.75,
+    athMin: numOrNull_(getSetting_('ATH_MIN', 0.70)) || 0.70,
+    riseLookback: numOrNull_(getSetting_('SMA_RISE_LOOKBACK', 21)) || 21,
+    volMult: numOrNull_(getSetting_('VOL_MULT', 1.5)) || 1.5,
+    volLookback: numOrNull_(getSetting_('VOL_LOOKBACK', 20)) || 20
+  };
+
+  var items = {};
+  var needYahoo = [];
+  var cache = null;
+  try { cache = CacheService.getScriptCache(); } catch (e) {}
+
+  wlRows.forEach(function (r) {
+    var m = String(r.market || 'KR').toUpperCase();
+    var c = Lib.normCode(m, r.code);
+    var key = m + ':' + c;
+    var rs = rsByKey[key] || {};
+    var parsed = null;
+    try {
+      var raw = String(rs.detail || '').split(' | ')[0].trim();
+      if (raw && raw.charAt(0) === '{') parsed = JSON.parse(raw);
+    } catch (e) {}
+
+    if (parsed && typeof parsed.near52 === 'boolean' && typeof parsed.sma200Rising === 'boolean' && typeof parsed.sma150Above200 === 'boolean') {
+      items[key] = {
+        key: key,
+        group: watchTrendGroup_(parsed, rs.entry_now),
+        checks: {
+          near52: parsed.near52,
+          sma200Rising: parsed.sma200Rising,
+          sma150Above200: parsed.sma150Above200,
+          nearAth: parsed.nearAth !== undefined ? parsed.nearAth : null,
+          volSurge: parsed.volSurge !== undefined ? parsed.volSurge : null
+        },
+        gapHi52Pct: null,
+        volX: null,
+        src: 'sheet',
+        asOf: fmtDate_(rs.last_eval)
+      };
+      return;
+    }
+
+    var cKey = 'wtrend_v1_' + m + '_' + c;
+    if (cache) {
+      try {
+        var hit = cache.get(cKey);
+        if (hit) { items[key] = JSON.parse(hit); return; }
+      } catch (e) {}
+    }
+
+    var sym = m === 'US'
+      ? c.replace(/\./g, '-')
+      : (uniByCode[c] && /KOSDAQ/i.test(String(uniByCode[c].market_div || '')) ? (c + '.KQ') : (c + '.KS'));
+    needYahoo.push({
+      key: key, market: m, code: c, sym: sym, cacheKey: cKey,
+      athManual: numOrNull_(r.ath_manual), entryNow: rs.entry_now
+    });
+  });
+
+  if (needYahoo.length) {
+    var reqs = needYahoo.map(function (it) {
+      return {
+        url: 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(it.sym) + '?range=1y&interval=1d',
+        muteHttpExceptions: true,
+        headers: { 'User-Agent': 'Mozilla/5.0' }
+      };
+    });
+    var resps = [];
+    try {
+      resps = UrlFetchApp.fetchAll ? UrlFetchApp.fetchAll(reqs) : reqs.map(function (rq) { return UrlFetchApp.fetch(rq.url, rq); });
+    } catch (e) { resps = []; }
+
+    var nowHm = nowLocal_('KR', 'HH:mm');
+    needYahoo.forEach(function (it, idx) {
+      var resObj = null;
+      try {
+        var resp = resps[idx];
+        if (resp && (!resp.getResponseCode || resp.getResponseCode() < 400)) {
+          var j = JSON.parse(resp.getContentText());
+          var r0 = j && j.chart && j.chart.result && j.chart.result[0];
+          var ts = r0 && r0.timestamp;
+          var q = r0 && r0.indicators && r0.indicators.quote && r0.indicators.quote[0];
+          var meta = (r0 && r0.meta) || {};
+          if (ts && q && q.close) {
+            var bars = [];
+            for (var i = 0; i < ts.length; i++) {
+              var cl = q.close[i];
+              if (cl === null || cl === undefined || !isFinite(cl) || cl <= 0) continue;
+              bars.push({ close: cl, volume: (q.volume && isFinite(q.volume[i]) && q.volume[i] >= 0) ? q.volume[i] : 0 });
+            }
+            if (bars.length >= 25) {
+              var h52 = numOrNull_(meta.fiftyTwoWeekHigh);
+              var ev = Lib.evalEntry(bars, Object.assign({}, opts, { high52: h52, athManual: it.athManual }));
+              var gapHi52 = (ev.last !== null && ev.high52 && ev.high52 > 0)
+                ? Math.round(((ev.last - ev.high52) / ev.high52) * 1000) / 10 : null;
+              var vols = bars.map(function (b) { return b.volume; });
+              var vAvg = vols.length >= 21 ? (vols.slice(-21, -1).reduce(function (a, b) { return a + b; }, 0) / 20) : null;
+              var volX = (vAvg && vAvg > 0) ? Math.round((vols[vols.length - 1] / vAvg) * 100) / 100 : null;
+              resObj = {
+                key: it.key,
+                group: watchTrendGroup_(ev.checks, it.entryNow),
+                checks: ev.checks,
+                gapHi52Pct: gapHi52,
+                volX: volX,
+                src: 'yahoo',
+                asOf: nowHm
+              };
+            }
+          }
+        }
+      } catch (e) {}
+
+      if (!resObj) {
+        resObj = {
+          key: it.key, group: 'wait',
+          checks: { near52: null, sma200Rising: null, sma150Above200: null, nearAth: null, volSurge: null },
+          gapHi52Pct: null, volX: null, src: 'yahoo', asOf: nowHm
+        };
+      }
+      items[it.key] = resObj;
+      if (cache) { try { cache.put(it.cacheKey, JSON.stringify(resObj), 21600); } catch (e) {} }
+    });
+  }
+
+  return { ok: true, items: items, updatedAt: nowLocal_('KR', 'HH:mm') };
+}

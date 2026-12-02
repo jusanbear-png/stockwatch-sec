@@ -62,7 +62,8 @@ var APP = {
     scores_history: ['snapshot_date', 'code', 'name', 'sector', 'type', 'status', 'total', 'total_known', 'total_max', 'na_filled', 'mcap_asof',
       's_P1', 's_P2', 's_Q1', 's_Q2', 's_G1', 's_G2', 's_V1', 's_V2', 's_S1', 's_S2', 's_F1', 's_F2', 's_F3', 's_F4'],
     qual: ['market', 'code', 'name', 'updated_at', 'rev_mix', 'moat_level', 'moat_tags', 'swot_s', 'swot_w', 'swot_o', 'swot_t', 'pre_mortem', 'source'],   // v0.8.9: 13번째 칸 source(맨 끝에만 추가 · 기존 12칸 위치 불변)
-    kr_yearend: ['code']
+    kr_yearend: ['code'],
+    company_brief: ['market', 'code', 'name', 'brief', 'source', 'updated_at']
   },
   HISTORY_SHEET: 'prices_daily',
   HISTORY_HEADER: ['date', 'market', 'code', 'close', 'volume', 'high', 'low', 'source'],

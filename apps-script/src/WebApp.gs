@@ -1,13 +1,12 @@
 /**
- * 종목 감시 프로그램 — 웹 앱 백엔드 (v0.8.5 최종 통합)
+ * 종목 감시 프로그램 — 웹 앱 백엔드 (v0.8.7 최종 통합)
  *
- * v0.8.5:
- *   - holdings buy_reason(매수 이유)과 note(손절 상향 자동 기록) 분리 + stop_method(가치형/추세형) 저장 지원
- *   - 보유 종목별 섹터(major) 매핑 추가(섹터별 자산 비중 시각화용)
- *   - ATR22 6시간 CacheService 캐싱으로 첫 로딩 속도 단축
- *   - GEMINI_API_KEY 연동 1클릭 AI 정성 분석(generateQualAI) 및 커뮤니티·이슈 숨김 요약(getCommunitySummary)
- *   - 주요 경제지 뉴스 우선 정렬 + 일반 최신 뉴스 폴백(엔비디아 등 뉴스 누락 해결)
- *   - 수동 정성 편집·불필요한 웹 재무 수집 시작 버튼 제거
+ * v0.8.6:
+ *   - 글로벌 표준 GICS 11개 섹터 매핑(gicsSectorKR_ / gicsSectorUS_)으로 한·미 전 탭 통일
+ *   - 보유 종목 삭제(매도 마감: closeHoldingRow, status='closed'·이력 보존) 추가
+ *   - 최근 알림·실행 기록 날짜 포맷(yyyy-MM-dd HH:mm) 및 6자리 종목코드 정규화(모바일 짤림 해결)
+ *   - Gemini API 공식 헤더(x-goog-api-key) 인증·모델 폴백(2.5-flash→2.0-flash)·상세 오류 진단 및 메뉴 연결 테스트(testGeminiKey)
+ *   - 시장 탭 한·미 섹터 ETF 실시간 흐름(등락률·5일 추세·20일 평균 대비 거래량 배수·52주 위치·상대강도) 병렬 조회(getSectorFlow) 및 1클릭 AI 시장·섹터 브리핑(getMarketBriefingAI)
  *
  * 원칙(HANDOFF.md 1절):
  *   - 주문·매수/매도 추천·목표 비중·승률 제시 없음
@@ -31,24 +30,106 @@ function saveGeminiKey() {
   var k = String(res.getResponseText() || '').trim();
   if (k) {
     props_().setProperty('GEMINI_API_KEY', k);
-    ui.alert('Gemini API 키를 저장했어요. 이제 웹 앱 종목 상세에서 AI 정성 분석과 이슈 요약을 바로 쓸 수 있어요.');
+    ui.alert('Gemini API 키를 저장했어요.\n바로 이어서 「⑦-3 Gemini 연결 테스트」로 정상 연결을 확인해 보세요.');
   } else {
     props_().deleteProperty('GEMINI_API_KEY');
     ui.alert('Gemini API 키를 삭제했어요.');
   }
 }
 
-/** 미국 SIC 앞 2자리 → 8개 산업 대분류(한국 FLib.majorSectorKR과 동일한 대분류명) */
-function majorSectorUS_(sic) {
-  var p2 = String(sic || '').slice(0, 2);
-  if (/^(35|36|38|48|73)$/.test(p2)) return '반도체·IT';
-  if (/^(28|80)$/.test(p2)) return '바이오·헬스케어';
-  if (/^(37)$/.test(p2)) return '자동차·기계';
-  if (/^(20|21|52|53|54|56|58|59)$/.test(p2)) return '소비재·유통';
+/** 메뉴: 저장된 Gemini API 키 연결 테스트 */
+function testGeminiKey() {
+  var ui = SpreadsheetApp.getUi();
+  var res = callGeminiJson_('Reply with only: OK', false);
+  if (res.ok) {
+    ui.alert('Gemini API 연결 성공! (사용 모델: ' + (res.model || 'gemini-2.5-flash') + ')\n이제 웹 앱에서 AI 정성 분석·이슈 요약·시장 브리핑을 바로 쓸 수 있어요.');
+  } else {
+    ui.alert('Gemini API 연결 실패:\n' + (res.message || '알 수 없는 오류'));
+  }
+}
+
+/** 날짜/시간 값을 깔끔한 yyyy-MM-dd HH:mm(KST) 문자열로 통일 */
+function fmtTs_(v) {
+  if (v === null || v === undefined || v === '') return '';
+  if (Object.prototype.toString.call(v) === '[object Date]' && isFinite(v.getTime())) {
+    try { return Utilities.formatDate(v, 'Asia/Seoul', 'yyyy-MM-dd HH:mm'); } catch (e) {}
+  }
+  var s = String(v).trim();
+  if (/^\d{4}-\d{2}-\d{2}([\sT]\d{2}:\d{2})?/.test(s)) return s.replace('T', ' ').slice(0, 16);
+  var d = new Date(s);
+  if (isFinite(d.getTime())) {
+    try { return Utilities.formatDate(d, 'Asia/Seoul', 'yyyy-MM-dd HH:mm'); } catch (e) {}
+  }
+  return s.slice(0, 16);
+}
+
+/** 글로벌 표준 GICS 11개 섹터 — 한국 KSIC 2자리 + 대표 종목 보정 */
+function gicsSectorKR_(ksic, code, name) {
+  var c = Lib.normCode('KR', code || '');
+  var nm = String(name || '');
+  var krOverride = {
+    '005930': '정보기술(IT)', '000660': '정보기술(IT)', '042700': '정보기술(IT)', '009150': '정보기술(IT)', '011070': '정보기술(IT)', '018260': '정보기술(IT)', '064400': '정보기술(IT)',
+    '035420': '커뮤니케이션 서비스', '035720': '커뮤니케이션 서비스', '017670': '커뮤니케이션 서비스', '030200': '커뮤니케이션 서비스', '032640': '커뮤니케이션 서비스',
+    '035900': '커뮤니케이션 서비스', '041510': '커뮤니케이션 서비스', '122870': '커뮤니케이션 서비스', '352820': '커뮤니케이션 서비스', '259960': '커뮤니케이션 서비스', '036570': '커뮤니케이션 서비스', '251270': '커뮤니케이션 서비스',
+    '005380': '자유소비재', '000270': '자유소비재', '012330': '자유소비재', '066570': '자유소비재',
+    '051910': '소재', '005490': '소재', '010130': '소재', '373220': '산업재', '006400': '정보기술(IT)',
+    '096770': '에너지', '010950': '에너지', '078930': '에너지',
+    '015760': '유틸리티', '036460': '유틸리티'
+  };
+  if (krOverride[c]) return krOverride[c];
+  if (/리츠|REIT/i.test(nm)) return '부동산';
+  var p2 = String(ksic || '').slice(0, 2);
+  if (/^(26|62)$/.test(p2)) return '정보기술(IT)';
+  if (/^(58|59|60|61|63|71)$/.test(p2)) return '커뮤니케이션 서비스';
+  if (/^(13|14|15|30|47|55|56|75|90|91|96)$/.test(p2)) return '자유소비재';
+  if (/^(10|11|12)$/.test(p2)) return '필수소비재';
+  if (/^(21|27|86)$/.test(p2)) return '헬스케어';
+  if (/^(64|65|66)$/.test(p2)) return '금융';
+  if (/^(25|28|29|31|32|33|41|42|46|49|50|51|52|72|73)$/.test(p2)) return '산업재';
+  if (/^(16|17|20|22|23|24)$/.test(p2)) return '소재';
+  if (/^(05|06|07|19)$/.test(p2)) return '에너지';
+  if (/^(35|36)$/.test(p2)) return '유틸리티';
+  if (/^(68)$/.test(p2)) return '부동산';
+  return '산업재';
+}
+
+/** 글로벌 표준 GICS 11개 섹터 — 미국 SEC SIC 코드 + 대표 종목 보정 */
+function gicsSectorUS_(sic, code, name) {
+  var c = Lib.normCode('US', code || '');
+  var nm = String(name || '');
+  var usOverride = {
+    'GOOG': '커뮤니케이션 서비스', 'GOOGL': '커뮤니케이션 서비스', 'META': '커뮤니케이션 서비스', 'NFLX': '커뮤니케이션 서비스',
+    'DIS': '커뮤니케이션 서비스', 'CMCSA': '커뮤니케이션 서비스', 'TMUS': '커뮤니케이션 서비스', 'VZ': '커뮤니케이션 서비스', 'T': '커뮤니케이션 서비스',
+    'EA': '커뮤니케이션 서비스', 'TTWO': '커뮤니케이션 서비스', 'SPOT': '커뮤니케이션 서비스', 'RBLX': '커뮤니케이션 서비스',
+    'AAPL': '정보기술(IT)', 'MSFT': '정보기술(IT)', 'NVDA': '정보기술(IT)', 'AVGO': '정보기술(IT)', 'ORCL': '정보기술(IT)',
+    'ADBE': '정보기술(IT)', 'CRM': '정보기술(IT)', 'AMD': '정보기술(IT)', 'QCOM': '정보기술(IT)', 'TXN': '정보기술(IT)',
+    'AMAT': '정보기술(IT)', 'LRCX': '정보기술(IT)', 'KLAC': '정보기술(IT)', 'INTC': '정보기술(IT)', 'MU': '정보기술(IT)',
+    'INTU': '정보기술(IT)', 'CSCO': '정보기술(IT)', 'IBM': '정보기술(IT)', 'NOW': '정보기술(IT)', 'SNPS': '정보기술(IT)', 'CDNS': '정보기술(IT)', 'ASML': '정보기술(IT)', 'TSM': '정보기술(IT)',
+    'AMZN': '자유소비재', 'TSLA': '자유소비재', 'HD': '자유소비재', 'MCD': '자유소비재', 'NKE': '자유소비재', 'SBUX': '자유소비재', 'LOW': '자유소비재', 'BKNG': '자유소비재', 'TJX': '자유소비재',
+    'WMT': '필수소비재', 'COST': '필수소비재', 'PG': '필수소비재', 'KO': '필수소비재', 'PEP': '필수소비재', 'PM': '필수소비재', 'MO': '필수소비재', 'CL': '필수소비재',
+    'LLY': '헬스케어', 'UNH': '헬스케어', 'JNJ': '헬스케어', 'ABBV': '헬스케어', 'MRK': '헬스케어', 'TMO': '헬스케어', 'ABT': '헬스케어', 'ISRG': '헬스케어', 'AMGN': '헬스케어', 'PFE': '헬스케어',
+    'BRK-B': '금융', 'JPM': '금융', 'V': '금융', 'MA': '금융', 'BAC': '금융', 'WFC': '금융', 'GS': '금융', 'MS': '금융', 'BLK': '금융', 'AXP': '금융', 'SPGI': '금융', 'SCHW': '금융',
+    'XOM': '에너지', 'CVX': '에너지', 'COP': '에너지', 'SLB': '에너지', 'EOG': '에너지',
+    'LIN': '소재', 'SHW': '소재', 'FCX': '소재', 'NEM': '소재', 'ECL': '소재',
+    'NEE': '유틸리티', 'SO': '유틸리티', 'DUK': '유틸리티', 'CEG': '유틸리티',
+    'PLD': '부동산', 'AMT': '부동산', 'EQIX': '부동산', 'SPG': '부동산', 'O': '부동산'
+  };
+  if (usOverride[c]) return usOverride[c];
+  if (/REIT|REAL ESTATE|REALTY|PROPERTIES/i.test(nm)) return '부동산';
+  var s4 = String(sic || '').slice(0, 4);
+  var p2 = s4.slice(0, 2);
+  if (/^(357|366|367|737)/.test(s4) || p2 === '36') return '정보기술(IT)';
+  if (/^(48|78|79|27)/.test(p2) || s4 === '7311') return '커뮤니케이션 서비스';
+  if (/^(283|384|382|80)/.test(s4) || p2 === '80') return '헬스케어';
+  if (/^(20|21|54)/.test(p2) || s4 === '2844') return '필수소비재';
+  if (/^(23|25|30|31|371|39|52|53|55|56|57|58|59|70|72)/.test(s4) || /^(23|53|56|57|58|59|70)$/.test(p2)) return '자유소비재';
+  if (/^(65|6798)/.test(s4) || p2 === '65') return '부동산';
   if (/^(60|61|62|63|64|67)$/.test(p2)) return '금융';
-  if (/^(10|13|29|49)$/.test(p2)) return '에너지·유틸리티';
-  if (/^(15|16|17|32|33|34)$/.test(p2)) return '소재·건설';
-  return '기타';
+  if (/^(13|29)$/.test(p2) || s4 === '1220') return '에너지';
+  if (/^(49)$/.test(p2)) return '유틸리티';
+  if (/^(10|14|24|26|28|32|33)$/.test(p2)) return '소재';
+  if (/^(15|16|17|34|35|37|38|40|42|44|45|47|50|51|73|87)$/.test(p2)) return '산업재';
+  return '산업재';
 }
 
 function safeTable_(name) {
@@ -87,116 +168,157 @@ function compactScoreRow_(r, market) {
   var mkt = String(r.market || market || '').toUpperCase();
   var code = Lib.normCode(mkt, r.code);
   var sec = String(r.sector || '');
-  var major = mkt === 'KR'
-    ? (typeof FLib !== 'undefined' && FLib.majorSectorKR ? FLib.majorSectorKR(sec) : '기타')
-    : majorSectorUS_(sec);
+  var nm = String(r.name || '');
+  var major = mkt === 'KR' ? gicsSectorKR_(sec, code, nm) : gicsSectorUS_(sec, code, nm);
   var naStr = String(r.na_filled || '').trim();
   var naList = naStr ? naStr.split(',').map(function (x) { return x.trim(); }).filter(Boolean) : [];
   var sKeys = ['P1', 'P2', 'Q1', 'Q2', 'G1', 'G2', 'V1', 'V2', 'S1', 'S2', 'F1', 'F2', 'F3', 'F4'];
-  var sObj = {};
-  sKeys.forEach(function (k) {
-    var raw = r['s_' + k];
-    if (raw === undefined || raw === '') return;
-    sObj[k] = raw === 'N/A' ? null : numOrNull_(raw);
-  });
+  var sMap = {};
+  sKeys.forEach(function (k) { sMap[k] = numOrNull_(r['s_' + k]); });
   return {
-    market: mkt, code: code, name: String(r.name || ''), sector: sec, major: major,
+    key: mkt + ':' + code, market: mkt, code: code, name: nm,
+    sector: sec, major: major,
     type: String(r.type || '일반'), status: String(r.status || ''),
     total: numOrNull_(r.total), total_known: numOrNull_(r.total_known), total_max: numOrNull_(r.total_max),
-    na_filled: naList, rank_pct: numOrNull_(r.rank_pct), sector_rank: String(r.sector_rank || ''),
-    sub_profit: numOrNull_(r.sub_profit), sub_quality: numOrNull_(r.sub_quality), sub_growth: numOrNull_(r.sub_growth),
-    sub_value: numOrNull_(r.sub_value), sub_return: numOrNull_(r.sub_return),
-    judged: String(r.judged || ''), roe: numOrNull_(r.roe), per_now: numOrNull_(r.per_now), pbr_now: numOrNull_(r.pbr_now),
-    per_pct: numOrNull_(r.per_pct), pbr_pct: numOrNull_(r.pbr_pct), netdebt_ebitda: numOrNull_(r.netdebt_ebitda),
-    shr: numOrNull_(r.shr), rev_ttm: numOrNull_(r.rev_ttm), ni_ttm: numOrNull_(r.ni_ttm),
-    latest_report: String(r.latest_report || ''), mcap_asof: String(r.mcap_asof || ''), badge: String(r.badge || ''),
-    s: sObj
+    rank_pct: numOrNull_(r.rank_pct), sector_rank: String(r.sector_rank || ''),
+    sub_profit: numOrNull_(r.sub_profit), sub_quality: numOrNull_(r.sub_quality),
+    sub_growth: numOrNull_(r.sub_growth), sub_value: numOrNull_(r.sub_value), sub_return: numOrNull_(r.sub_return),
+    judged: String(r.judged || ''), na_filled: naList, s: sMap,
+    roe: numOrNull_(r.roe), per_now: numOrNull_(r.per_now), pbr_now: numOrNull_(r.pbr_now),
+    per_pct: numOrNull_(r.per_pct), pbr_pct: numOrNull_(r.pbr_pct),
+    netdebt_ebitda: numOrNull_(r.netdebt_ebitda), shr: numOrNull_(r.shr),
+    rev_ttm: numOrNull_(r.rev_ttm), ni_ttm: numOrNull_(r.ni_ttm),
+    fs_div: String(r.fs_div || ''), latest_report: String(r.latest_report || ''),
+    mcap_asof: String(r.mcap_asof || ''), badge: String(r.badge || ''), note: String(r.note || '')
   };
 }
 
-/** 보유 종목의 ATR22를 이력 파일에서 계산하고 6시간 캐싱(첫 로딩 속도 단축) */
-function computeHoldingAtrMap_(openKeys, atrN) {
-  var map = {};
-  if (!openKeys || !openKeys.length) return map;
-  var cacheKey = 'HOLD_ATR_' + (atrN || 22) + '_' + openKeys.slice().sort().join(',');
-  try {
-    if (typeof CacheService !== 'undefined') {
-      var cached = CacheService.getScriptCache().get(cacheKey);
-      if (cached) return JSON.parse(cached);
-    }
-  } catch (e) {}
-  try {
-    var hid = props_().getProperty('HISTORY_ID');
-    if (!hid) return map;
-    var hss = SpreadsheetApp.openById(hid);
-    var hsh = hss && hss.getSheetByName(APP.HISTORY_SHEET);
-    if (!hsh || hsh.getLastRow() < 2) return map;
-    var vals = hsh.getDataRange().getValues();
-    var need = {};
-    openKeys.forEach(function (k) { need[k] = []; });
-    for (var i = 1; i < vals.length; i++) {
-      var r = vals[i];
-      var m = String(r[1] || '').toUpperCase();
-      var k = m + ':' + Lib.normCode(m, r[2]);
-      if (need[k]) {
-        need[k].push({ date: Lib.normDate(r[0]), close: numOrNull_(r[3]), high: numOrNull_(r[5]), low: numOrNull_(r[6]) });
-      }
-    }
-    openKeys.forEach(function (k) {
-      var hist = Lib.cleanHistory(need[k]);
-      var v = Lib.atr(hist, atrN || 22);
-      if (v !== null && isFinite(v) && v > 0) map[k] = v;
-    });
-    if (typeof CacheService !== 'undefined') {
-      CacheService.getScriptCache().put(cacheKey, JSON.stringify(map), 21600);
-    }
-  } catch (e) {}
-  return map;
-}
-
-/** 보유 종목의 섹터(major)만 가볍게 조회(캐싱 적용) */
-function lookupMajorMap_(openKeys) {
-  var map = {};
-  if (!openKeys || !openKeys.length) return map;
-  var cacheKey = 'HOLD_MAJ_' + openKeys.slice().sort().join(',');
-  try {
-    if (typeof CacheService !== 'undefined') {
-      var cached = CacheService.getScriptCache().get(cacheKey);
-      if (cached) return JSON.parse(cached);
-    }
-  } catch (e) {}
-  var needKR = {}, needUS = {};
-  openKeys.forEach(function (k) {
-    var p = k.split(':');
-    if (p[0] === 'KR') needKR[p[1]] = true;
-    else if (p[0] === 'US') needUS[p[1]] = true;
+function buildSectorStats_(scores) {
+  var byM = {};
+  scores.forEach(function (r) {
+    if (r.type !== '일반' || r.status !== '순위' || r.total === null) return;
+    var m = r.major || '산업재';
+    if (!byM[m]) byM[m] = { major: m, count: 0, sum: 0, highCnt: 0, pers: [], pbrs: [], roes: [], tops: [] };
+    byM[m].count++;
+    byM[m].sum += r.total;
+    if (r.total >= 7.0) byM[m].highCnt++;
+    if (r.per_now !== null && r.per_now > 0 && r.per_now < 300) byM[m].pers.push(r.per_now);
+    if (r.pbr_now !== null && r.pbr_now > 0 && r.pbr_now < 100) byM[m].pbrs.push(r.pbr_now);
+    if (r.roe !== null && r.roe > -1 && r.roe < 3) byM[m].roes.push(r.roe);
+    byM[m].tops.push({ name: r.name, code: r.code, market: r.market, total: r.total });
   });
-  if (Object.keys(needKR).length) {
-    safeTable_('scores').forEach(function (r) {
-      var c = Lib.normCode('KR', r.code);
-      if (needKR[c]) map['KR:' + c] = (typeof FLib !== 'undefined' && FLib.majorSectorKR) ? FLib.majorSectorKR(r.sector) : '기타';
-    });
-  }
-  if (Object.keys(needUS).length) {
-    safeTable_('scores_us').forEach(function (r) {
-      var c = Lib.normCode('US', r.code);
-      if (needUS[c]) map['US:' + c] = majorSectorUS_(r.sector);
-    });
-  }
-  try {
-    if (typeof CacheService !== 'undefined') {
-      CacheService.getScriptCache().put(cacheKey, JSON.stringify(map), 21600);
-    }
-  } catch (e) {}
-  return map;
+  var med = function (arr) {
+    if (!arr.length) return null;
+    var a = arr.slice().sort(function (x, y) { return x - y; });
+    var m = Math.floor(a.length / 2);
+    return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+  };
+  return Object.keys(byM).map(function (k) {
+    var x = byM[k];
+    x.tops.sort(function (a, b) { return b.total - a.total; });
+    var top1 = x.tops[0] || { name: '', code: '', market: '', total: null };
+    var top2 = x.tops[1] || null;
+    return {
+      major: x.major, count: x.count,
+      avg: Math.round((x.sum / x.count) * 10) / 10,
+      high_pct: Math.round((x.highCnt / x.count) * 100),
+      med_per: med(x.pers) !== null ? Math.round(med(x.pers) * 10) / 10 : null,
+      med_pbr: med(x.pbrs) !== null ? Math.round(med(x.pbrs) * 100) / 100 : null,
+      med_roe: med(x.roes) !== null ? Math.round(med(x.roes) * 1000) / 10 : null,
+      top_name: top1.name, top_code: top1.code, top_market: top1.market, top_score: top1.total,
+      top2_name: top2 ? top2.name : '', top2_code: top2 ? top2.code : '', top2_score: top2 ? top2.total : null
+    };
+  }).sort(function (a, b) { return b.avg - a.avg; });
 }
 
-/** 1단계 빠른 로딩(홈·내 자산·관심·시장·기록) */
+/** 보유 종목별 최신 ATR(22)을 6시간 CacheService 캐시 + 가격 이력 파일에서 조회 */
+function computeHoldingAtrMap_(openKeys, atrN) {
+  var out = {};
+  if (!openKeys || !openKeys.length) return out;
+  var cacheKey = 'atr_map_v1_' + atrN + '_' + openKeys.slice().sort().join(',');
+  try {
+    var cached = CacheService.getScriptCache().get(cacheKey);
+    if (cached) return JSON.parse(cached);
+  } catch (e) {}
+  try {
+    var need = {};
+    openKeys.forEach(function (k) { need[k] = true; });
+    var byKey = {};
+    ['KR', 'US'].forEach(function (mkt) {
+      var tab = mkt === 'US' ? 'prices_us' : 'prices_kr';
+      var sh = historySS_().getSheetByName(tab);
+      if (!sh || sh.getLastRow() < 2) return;
+      var vals = sh.getDataRange().getValues();
+      for (var i = 1; i < vals.length; i++) {
+        var r = vals[i];
+        var c = Lib.normCode(mkt, r[1]);
+        var k = mkt + ':' + c;
+        if (!need[k]) continue;
+        var close = Number(r[4]);
+        if (!isFinite(close) || close <= 0) continue;
+        if (!byKey[k]) byKey[k] = [];
+        byKey[k].push({
+          date: String(r[0] || ''),
+          high: isFinite(Number(r[2])) && Number(r[2]) > 0 ? Number(r[2]) : close,
+          low: isFinite(Number(r[3])) && Number(r[3]) > 0 ? Number(r[3]) : close,
+          close: close
+        });
+      }
+    });
+    Object.keys(byKey).forEach(function (k) {
+      var bars = byKey[k];
+      bars.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+      var a = Lib.atr(bars.slice(-(atrN + 15)), atrN);
+      if (a && isFinite(a) && a > 0) out[k] = a;
+    });
+    try { CacheService.getScriptCache().put(cacheKey, JSON.stringify(out), 21600); } catch (e) {}
+  } catch (e) {}
+  return out;
+}
+
+/** 보유 종목의 GICS 11개 섹터 매핑 조회(6시간 캐시) */
+function lookupMajorMap_(openKeys) {
+  var out = {};
+  if (!openKeys || !openKeys.length) return out;
+  var cacheKey = 'major_map_gics_v1_' + openKeys.slice().sort().join(',');
+  try {
+    var cached = CacheService.getScriptCache().get(cacheKey);
+    if (cached) return JSON.parse(cached);
+  } catch (e) {}
+  try {
+    var need = {};
+    openKeys.forEach(function (k) { need[k] = true; });
+    [['KR', 'scores'], ['US', 'scores_us']].forEach(function (pair) {
+      var m = pair[0], tab = pair[1];
+      var sh = ss_().getSheetByName(tab);
+      if (!sh || sh.getLastRow() < 2) return;
+      var vals = sh.getRange(1, 1, sh.getLastRow(), 4).getValues();
+      for (var i = 1; i < vals.length; i++) {
+        var c = Lib.normCode(m, vals[i][1]);
+        var k = m + ':' + c;
+        if (!need[k]) continue;
+        var nm = String(vals[i][2] || '');
+        var sec = String(vals[i][3] || '');
+        out[k] = m === 'KR' ? gicsSectorKR_(sec, c, nm) : gicsSectorUS_(sec, c, nm);
+      }
+    });
+    openKeys.forEach(function (k) {
+      if (out[k]) return;
+      var parts = k.split(':');
+      out[k] = parts[0] === 'KR' ? gicsSectorKR_('', parts[1], '') : gicsSectorUS_('', parts[1], '');
+    });
+    try { CacheService.getScriptCache().put(cacheKey, JSON.stringify(out), 21600); } catch (e) {}
+  } catch (e) {}
+  return out;
+}
+
+/**
+ * 1단계 고속 로딩: 홈·관심·내 자산·시장·기록에 필요한 가벼운 탭만 즉시 반환
+ */
 function getFastData() {
   var safeKeys = [
-    'MAX_POSITION_KRW', 'MAX_HOLDINGS', 'LOSS_STOP_PCT',
-    'CASH_KRW', 'CASH_USD', 'MAX_HIT_PCT',
-    'STOP_AUTO_RAISE', 'STOP_AUTO_RAISE_VALUE', 'ATR_N', 'ATR_MULT',
+    'ATR_N', 'ATR_MULT', 'STOP_STYLE', 'ENTRY_STYLE',
+    'CASH_KRW', 'CASH_USD', 'MAX_POSITION_KRW', 'MAX_HOLDINGS', 'MAX_HIT_PCT',
     'T1_RESULT', 'T2_RESULT', 'T3_RESULT', 'LAST_SUCCESS'
   ];
   var settings = {};
@@ -213,7 +335,7 @@ function getFastData() {
       key: k, name: String(r.name || ''),
       price: numOrNull_(r.price), high52: numOrNull_(r.high52), low52: numOrNull_(r.low52),
       changepct: numOrNull_(r.changepct), closeyest: numOrNull_(r.closeyest),
-      tradetime: String(r.tradetime || ''), symbol: String(r.symbol || '')
+      tradetime: fmtTs_(r.tradetime), symbol: String(r.symbol || '')
     };
     quotesByKey[k] = item;
     if (k === 'MKT:USDKRW' && item.price && item.price > 0) fx = item.price;
@@ -279,12 +401,11 @@ function getFastData() {
     var atrMult = (curPrice !== null && stopPrice !== null && atrVal && atrVal > 0)
       ? Math.round(((curPrice - stopPrice) / atrVal) * 10) / 10 : null;
     var noteStr = String(r.note || '');
-    // buy_reason이 비어 있고 note가 손절 자동 기록이 아니면 기존 매수 이유로 표시
     var buyReason = String(r.buy_reason || '');
     if (!buyReason && noteStr && noteStr.indexOf('손절') !== 0) buyReason = noteStr;
     return {
       key: k, market: m, exchange: String(r.exchange || ''), code: c, name: String(r.name || ''),
-      major: majorMap[k] || '기타',
+      major: majorMap[k] || (m === 'KR' ? gicsSectorKR_('', c, r.name) : gicsSectorUS_('', c, r.name)),
       method: String(r.stop_method || '가치형'),
       qty: qty, buy_price: buyPrice, price: curPrice, tradetime: q.tradetime || '',
       stop_price: stopPrice,
@@ -308,18 +429,31 @@ function getFastData() {
       var q = quotesByKey[k] || {};
       return {
         key: k, market: m, exchange: String(r.exchange || ''), code: c, name: String(r.name || ''),
-        added_date: String(r.added_date || ''), reason: String(r.reason || ''),
+        added_date: fmtTs_(r.added_date).slice(0, 10), reason: String(r.reason || ''),
         price: q.price !== undefined ? q.price : null,
         entry_now: String(rs.entry_now || ''), state: String(rs.state || ''),
-        detail: String(rs.detail || ''), last_eval: String(rs.last_eval || '')
+        detail: String(rs.detail || ''), last_eval: fmtTs_(rs.last_eval)
       };
     });
 
   var alerts = safeTable_('alerts_log').slice(-20).reverse().map(function (r) {
-    return { ts: String(r.ts || ''), market: String(r.market || ''), code: String(r.code || ''), type: String(r.type || ''), message: String(r.message || '') };
+    var m = String(r.market || '').toUpperCase();
+    return {
+      ts: fmtTs_(r.ts),
+      market: m,
+      code: m ? Lib.normCode(m, r.code) : String(r.code || ''),
+      type: String(r.type || ''),
+      message: String(r.message || '')
+    };
   });
   var runLog = safeTable_('run_log').slice(-30).reverse().map(function (r) {
-    return { ts: String(r.ts || ''), job: String(r.job || ''), status: String(r.status || ''), detail: Lib.maskKeys(r.detail || ''), duration_ms: numOrNull_(r.duration_ms) };
+    return {
+      ts: fmtTs_(r.ts),
+      job: String(r.job || ''),
+      status: String(r.status || ''),
+      detail: Lib.maskKeys(r.detail || ''),
+      duration_ms: numOrNull_(r.duration_ms)
+    };
   });
 
   var usFreshness = '', hasGeminiKey = false;
@@ -348,7 +482,12 @@ function getFastData() {
 function getScoresData() {
   var scoresKR = safeTable_('scores').filter(function (r) { return r.code; }).map(function (r) { return compactScoreRow_(r, 'KR'); });
   var scoresUS = safeTable_('scores_us').filter(function (r) { return r.code; }).map(function (r) { return compactScoreRow_(r, 'US'); });
-  return { scoresKR: scoresKR, scoresUS: scoresUS, loadedAt: nowLocal_('KR', 'yyyy-MM-dd HH:mm:ss') };
+  return {
+    scoresKR: scoresKR,
+    scoresUS: scoresUS,
+    sectorStatsKR: buildSectorStats_(scoresKR),
+    sectorStatsUS: buildSectorStats_(scoresUS)
+  };
 }
 
 function getDashboardData() {
@@ -356,215 +495,262 @@ function getDashboardData() {
   var sc = getScoresData();
   fast.scoresKR = sc.scoresKR;
   fast.scoresUS = sc.scoresUS;
+  fast.sectorStatsKR = sc.sectorStatsKR;
+  fast.sectorStatsUS = sc.sectorStatsUS;
   return fast;
 }
 
-// ============================================================
-// 입력 저장 (현금·안전장치·보유[수량·평단가·유형·매수이유]·★관심·관심이유; 손절가·note 보호)
-// ============================================================
-
-function upsertSetting_(key, value, desc) {
-  var sh = sheet_('settings');
-  var rows = readTable_('settings');
-  for (var i = 0; i < rows.length; i++) {
-    if (rows[i].key === key) {
-      sh.getRange(i + 2, 2).setValue(value);
-      return;
-    }
-  }
-  appendRows_(sh, [[key, value, desc || '웹 앱에서 저장']]);
-}
-
+/**
+ * 보유 현금(KRW/USD) 및 안전장치(종목당 최대 금액·최대 보유 수·손절 타격 한도) 저장.
+ */
 function saveCashAndGuards(payload) {
   var p = payload || {};
-  if (p.cashKrw !== undefined) upsertSetting_('CASH_KRW', p.cashKrw === '' ? '' : Math.max(0, Math.round(Number(p.cashKrw) || 0)), '보유 현금 원화(원, 웹 앱)');
-  if (p.cashUsd !== undefined) upsertSetting_('CASH_USD', p.cashUsd === '' ? '' : Math.max(0, Math.round((Number(p.cashUsd) || 0) * 100) / 100), '보유 현금 달러($, 웹 앱)');
-  if (p.maxPosKrw !== undefined) upsertSetting_('MAX_POSITION_KRW', p.maxPosKrw === '' ? '' : Math.max(0, Math.round(Number(p.maxPosKrw) || 0)), '안전장치: 종목당 최대 금액(원)');
-  if (p.maxHoldings !== undefined) upsertSetting_('MAX_HOLDINGS', p.maxHoldings === '' ? '' : Math.max(1, Math.round(Number(p.maxHoldings) || 1)), '안전장치: 최대 보유 종목 수');
-  if (p.maxHitPct !== undefined) upsertSetting_('MAX_HIT_PCT', p.maxHitPct === '' || p.maxHitPct === null ? '' : Math.max(0, Number(p.maxHitPct) || 0), '안전장치: 1종목 손절 시 최대 타격(총자산 %, 웹 앱)');
-  return { ok: true, savedAt: nowLocal_('KR', 'yyyy-MM-dd HH:mm:ss') };
+  var map = [
+    ['cashKrw', 'CASH_KRW', '보유 원화 현금(원)', true],
+    ['cashUsd', 'CASH_USD', '보유 달러 현금($)', false],
+    ['maxPosKrw', 'MAX_POSITION_KRW', '종목당 최대 금액 한도(원)', true],
+    ['maxHoldings', 'MAX_HOLDINGS', '최대 보유 종목 수 한도', true],
+    ['maxHitPct', 'MAX_HIT_PCT', '1종목 손절 시 최대 총자산 타격 한도(%)', false]
+  ];
+  map.forEach(function (spec) {
+    if (p[spec[0]] === undefined) return;
+    var raw = String(p[spec[0]]).replace(/,/g, '').trim();
+    if (raw === '') {
+      setSetting_(spec[1], '', spec[2]);
+    } else {
+      var n = Number(raw);
+      if (isFinite(n) && n >= 0) {
+        var val = spec[3] ? Math.round(n) : Math.round(n * 100) / 100;
+        setSetting_(spec[1], val, spec[2]);
+      }
+    }
+  });
+  return { ok: true, savedAt: nowLocal_('KR', 'HH:mm:ss') };
 }
 
 /**
  * 보유 종목의 수량(qty)·평단가(buy_price)·손절유형(stop_method)·매수이유(buy_reason)만 수정.
- * 손절가(stop_price)와 손절 자동 상향 기록(note)은 절대 건드리지 않는다.
+ * 손절가(stop_price)와 손절 자동 기록(note)은 실수 방지를 위해 절대 수정하지 않음.
  */
 function updateHoldingRow(market, code, qty, buyPrice, stopMethod, buyReason) {
   var m = String(market || '').toUpperCase();
   var c = Lib.normCode(m, code);
-  var sh = sheet_('holdings');
+  var sh = ss_().getSheetByName('holdings');
+  if (!sh || sh.getLastRow() < 2) return { ok: false, message: 'holdings 시트가 없습니다.' };
   var head = APP.SHEETS.holdings;
-  // 구버전 시트에 buy_reason 헤더가 아직 없으면 자동으로 열 헤더 추가
   var lastCol = sh.getLastColumn ? sh.getLastColumn() : head.length;
-  var curHead = sh.getRange(1, 1, 1, Math.max(lastCol, head.length)).getValues()[0];
+  var curHead = sh.getRange(1, 1, 1, Math.max(lastCol, head.length)).getValues()[0].map(String);
   var jReason = curHead.indexOf('buy_reason') + 1;
-  if (jReason === 0) {
+  if (jReason <= 0) {
     jReason = head.indexOf('buy_reason') + 1;
     sh.getRange(1, jReason).setValue('buy_reason').setFontWeight('bold');
   }
-  var rows = readTable_('holdings');
+  var vals = sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(head.length, jReason)).getValues();
   var jQty = head.indexOf('qty') + 1;
   var jBuy = head.indexOf('buy_price') + 1;
   var jMethod = head.indexOf('stop_method') + 1;
-  for (var i = 0; i < rows.length; i++) {
-    var r = rows[i];
-    if (String(r.status || 'open').toLowerCase() === 'open' &&
-        String(r.market || '').toUpperCase() === m &&
-        Lib.normCode(m, r.code) === c) {
-      if (qty !== undefined && qty !== null && qty !== '') sh.getRange(i + 2, jQty).setValue(Math.max(0, Number(qty) || 0));
-      if (buyPrice !== undefined && buyPrice !== null && buyPrice !== '') sh.getRange(i + 2, jBuy).setValue(Math.max(0, Number(buyPrice) || 0));
-      if (stopMethod === '가치형' || stopMethod === '추세형') sh.getRange(i + 2, jMethod).setValue(stopMethod);
-      if (buyReason !== undefined && buyReason !== null) sh.getRange(i + 2, jReason).setValue(String(buyReason));
-      return { ok: true, key: m + ':' + c, savedAt: nowLocal_('KR', 'yyyy-MM-dd HH:mm:ss') };
+  var jSt = head.indexOf('status');
+  for (var i = 0; i < vals.length; i++) {
+    var rm = String(vals[i][0] || '').toUpperCase();
+    var rc = Lib.normCode(rm, vals[i][2]);
+    var st = String(vals[i][jSt] || 'open').toLowerCase();
+    if (rm === m && rc === c && st === 'open') {
+      var rowIdx = i + 2;
+      if (qty !== undefined && qty !== '' && isFinite(Number(qty)) && Number(qty) >= 0) {
+        sh.getRange(rowIdx, jQty).setValue(Number(qty));
+      }
+      if (buyPrice !== undefined && buyPrice !== '' && isFinite(Number(buyPrice)) && Number(buyPrice) >= 0) {
+        sh.getRange(rowIdx, jBuy).setValue(Number(buyPrice));
+      }
+      if (stopMethod === '가치형' || stopMethod === '추세형') {
+        sh.getRange(rowIdx, jMethod).setValue(stopMethod);
+      }
+      if (buyReason !== undefined) {
+        sh.getRange(rowIdx, jReason).setValue(String(buyReason).slice(0, 200));
+      }
+      return { ok: true, savedAt: nowLocal_('KR', 'HH:mm:ss') };
     }
   }
-  return { ok: false, message: '보유 중인 종목을 찾지 못했어요: ' + m + ':' + c };
+  return { ok: false, message: '보유 중인 종목을 찾지 못했습니다.' };
+}
+
+/**
+ * v0.8.6: 보유 종목 삭제(매도 마감: status='closed' + exit_date 기록으로 이력 보존)
+ */
+function closeHoldingRow(market, code) {
+  var m = String(market || '').toUpperCase();
+  var c = Lib.normCode(m, code);
+  var sh = ss_().getSheetByName('holdings');
+  if (!sh || sh.getLastRow() < 2) return { ok: false, message: 'holdings 시트가 없습니다.' };
+  var head = APP.SHEETS.holdings;
+  var vals = sh.getRange(2, 1, sh.getLastRow() - 1, head.length).getValues();
+  var jSt = head.indexOf('status');
+  var jExit = head.indexOf('exit_date');
+  for (var i = 0; i < vals.length; i++) {
+    var rm = String(vals[i][0] || '').toUpperCase();
+    var rc = Lib.normCode(rm, vals[i][2]);
+    var st = String(vals[i][jSt] || 'open').toLowerCase();
+    if (rm === m && rc === c && st === 'open') {
+      var rowIdx = i + 2;
+      sh.getRange(rowIdx, jSt + 1).setValue('closed');
+      if (jExit >= 0) sh.getRange(rowIdx, jExit + 1).setValue(nowLocal_('KR', 'yyyy-MM-dd'));
+      return { ok: true, closedAt: nowLocal_('KR', 'HH:mm:ss') };
+    }
+  }
+  return { ok: false, message: '보유 중인 종목을 찾지 못했습니다.' };
 }
 
 function toggleWatchlistItem(market, code, name, exchange, reason) {
   var m = String(market || 'KR').toUpperCase();
   var c = Lib.normCode(m, code);
-  var sh = sheet_('watchlist');
+  var sh = ensureSheetLocal_('watchlist');
   var head = APP.SHEETS.watchlist;
-  var rows = readTable_('watchlist');
-  var today = todayLocal_('KR');
-  var jStatus = head.indexOf('status') + 1;
-  var jRemDate = head.indexOf('removed_date') + 1;
-  var jRemReason = head.indexOf('removed_reason') + 1;
-
-  for (var i = 0; i < rows.length; i++) {
-    var r = rows[i];
-    if (String(r.market || '').toUpperCase() === m &&
-        Lib.normCode(m, r.code) === c &&
-        String(r.status || 'active').toLowerCase() === 'active') {
-      sh.getRange(i + 2, jStatus).setValue('removed');
-      sh.getRange(i + 2, jRemDate).setNumberFormat('@').setValue(today);
-      sh.getRange(i + 2, jRemReason).setValue('웹 앱 ★ 해제');
-      return { ok: true, watched: false, key: m + ':' + c };
+  var lastRow = sh.getLastRow();
+  if (lastRow >= 2) {
+    var vals = sh.getRange(2, 1, lastRow - 1, head.length).getValues();
+    for (var i = 0; i < vals.length; i++) {
+      var rm = String(vals[i][0] || '').toUpperCase();
+      var rc = Lib.normCode(rm, vals[i][2]);
+      if (rm === m && rc === c) {
+        var curActive = String(vals[i][6] || 'active').toLowerCase() === 'active';
+        var nextSt = curActive ? 'removed' : 'active';
+        sh.getRange(i + 2, 7).setValue(nextSt);
+        if (!curActive) {
+          sh.getRange(i + 2, 5).setValue(nowLocal_('KR', 'yyyy-MM-dd'));
+          if (reason) sh.getRange(i + 2, 6).setValue(String(reason).slice(0, 200));
+        }
+        return { ok: true, watched: !curActive };
+      }
     }
   }
-
-  var exch = exchange || (m === 'KR' ? 'KRX' : 'NASDAQ');
-  if (m === 'US' && !exchange) {
-    var uRow = safeTable_('universe_us').filter(function (x) { return Lib.normCode('US', x.code) === c; })[0];
-    if (uRow && uRow.exchange) exch = String(uRow.exchange);
-  }
-  var newRow = [m, exch, c, String(name || c), today, String(reason || '★ 웹 앱에서 추가'), 'active', '', '', '', ''];
-  var nextRow = Math.max(2, sh.getLastRow() + 1);
-  sh.getRange(nextRow, 3).setNumberFormat('@');
-  sh.getRange(nextRow, 5).setNumberFormat('@');
-  sh.getRange(nextRow, 1, 1, head.length).setValues([newRow]);
-  return { ok: true, watched: true, key: m + ':' + c };
+  var ex = exchange || (m === 'KR' ? 'KRX' : 'NASDAQ');
+  var row = [m, ex, c, String(name || c), nowLocal_('KR', 'yyyy-MM-dd'), String(reason || '').slice(0, 200), 'active'];
+  var nextRow = Math.max(2, lastRow + 1);
+  sh.getRange(nextRow, 1, 1, head.length).setValues([row]);
+  if (m === 'KR') sh.getRange(nextRow, 3).setNumberFormat('@');
+  return { ok: true, watched: true };
 }
 
 function updateWatchReason(market, code, reason) {
-  var m = String(market || '').toUpperCase();
-  var c = Lib.normCode(m, code);
-  var sh = sheet_('watchlist');
-  var head = APP.SHEETS.watchlist;
-  var rows = readTable_('watchlist');
-  var jReason = head.indexOf('reason') + 1;
-  for (var i = 0; i < rows.length; i++) {
-    var r = rows[i];
-    if (String(r.market || '').toUpperCase() === m &&
-        Lib.normCode(m, r.code) === c &&
-        String(r.status || 'active').toLowerCase() === 'active') {
-      sh.getRange(i + 2, jReason).setValue(String(reason || ''));
-      return { ok: true, key: m + ':' + c, savedAt: nowLocal_('KR', 'yyyy-MM-dd HH:mm:ss') };
-    }
-  }
-  return { ok: false, message: '관심 종목을 찾지 못했어요: ' + m + ':' + c };
-}
-
-function saveQualNote_(market, code, name, q) {
   var m = String(market || 'KR').toUpperCase();
   var c = Lib.normCode(m, code);
-  var sh = ensureSheetLocal_('qual');
-  var head = APP.SHEETS.qual;
-  var rows = readTable_('qual');
-  var now = todayLocal_('KR');
-  var rowVals = [
-    m, c, String(name || c), now,
-    String(q.rev_mix || ''), String(q.moat_level || ''), String(q.moat_tags || ''),
-    String(q.swot_s || ''), String(q.swot_w || ''), String(q.swot_o || ''), String(q.swot_t || ''),
-    String(q.pre_mortem || '')
-  ];
-  for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i].market || '').toUpperCase() === m && Lib.normCode(m, rows[i].code) === c) {
-      sh.getRange(i + 2, 2).setNumberFormat('@');
-      sh.getRange(i + 2, 4).setNumberFormat('@');
-      sh.getRange(i + 2, 1, 1, head.length).setValues([rowVals]);
-      return now;
+  var sh = ss_().getSheetByName('watchlist');
+  if (!sh || sh.getLastRow() < 2) return { ok: false };
+  var vals = sh.getRange(2, 1, sh.getLastRow() - 1, APP.SHEETS.watchlist.length).getValues();
+  for (var i = 0; i < vals.length; i++) {
+    if (String(vals[i][0] || '').toUpperCase() === m && Lib.normCode(m, vals[i][2]) === c) {
+      sh.getRange(i + 2, 6).setValue(String(reason || '').slice(0, 200));
+      return { ok: true, savedAt: nowLocal_('KR', 'HH:mm:ss') };
     }
   }
-  var nextRow = Math.max(2, sh.getLastRow() + 1);
-  sh.getRange(nextRow, 2).setNumberFormat('@');
-  sh.getRange(nextRow, 4).setNumberFormat('@');
-  sh.getRange(nextRow, 1, 1, head.length).setValues([rowVals]);
-  return now;
+  return { ok: false };
 }
 
-// ============================================================
-// 종목 상세: 실시간 주가·PER/PBR, 공시·뉴스, AI 정성 분석·이슈 요약
-// ============================================================
+function saveQualNote_(market, code, name, fields) {
+  var m = String(market || 'KR').toUpperCase();
+  var c = Lib.normCode(m, code);
+  var f = fields || {};
+  var sh = ensureSheetLocal_('qual');
+  var head = APP.SHEETS.qual;
+  var today = nowLocal_('KR', 'yyyy-MM-dd');
+  var row = [
+    m, c, String(name || c), today,
+    String(f.rev_mix || '').slice(0, 300),
+    String(f.moat_level || '').slice(0, 40),
+    String(f.moat_tags || '').slice(0, 200),
+    String(f.swot_s || '').slice(0, 300),
+    String(f.swot_w || '').slice(0, 300),
+    String(f.swot_o || '').slice(0, 300),
+    String(f.swot_t || '').slice(0, 300),
+    String(f.pre_mortem || '').slice(0, 300)
+  ];
+  var lastRow = sh.getLastRow();
+  if (lastRow >= 2) {
+    var vals = sh.getRange(2, 1, lastRow - 1, 2).getValues();
+    for (var i = 0; i < vals.length; i++) {
+      if (String(vals[i][0] || '').toUpperCase() === m && Lib.normCode(m, vals[i][1]) === c) {
+        sh.getRange(i + 2, 1, 1, head.length).setValues([row]);
+        if (m === 'KR') sh.getRange(i + 2, 2).setNumberFormat('@');
+        return today;
+      }
+    }
+  }
+  var nextRow = Math.max(2, lastRow + 1);
+  sh.getRange(nextRow, 1, 1, head.length).setValues([row]);
+  if (m === 'KR') sh.getRange(nextRow, 2).setNumberFormat('@');
+  return today;
+}
 
 function refreshSingleStock(market, code) {
   var m = String(market || 'KR').toUpperCase();
   var c = Lib.normCode(m, code);
   var tabName = m === 'US' ? 'scores_us' : 'scores';
-  var row = safeTable_(tabName).filter(function (r) { return Lib.normCode(m, r.code) === c; })[0] || {};
-  var exch = m === 'KR' ? 'KRX' : '';
+  var row = safeTable_(tabName).filter(function (r) { return Lib.normCode(m, r.code) === c; })[0];
+  if (!row) return { ok: false, message: '점수 표에서 종목을 찾지 못했습니다.' };
+
+  var exch = m === 'KR' ? 'KRX' : 'NASDAQ';
   if (m === 'US') {
-    var uRow = safeTable_('universe_us').filter(function (r) { return Lib.normCode('US', r.code) === c; })[0];
-    exch = (uRow && uRow.exchange) ? String(uRow.exchange) : 'NASDAQ';
+    var dqHit = safeTable_('dash_quotes').filter(function (d) { return d.key === m + ':' + c; })[0];
+    if (dqHit && dqHit.symbol && String(dqHit.symbol).indexOf(':') > 0) exch = String(dqHit.symbol).split(':')[0];
   }
-  var qMap = readQuotes_([{ market: m, exchange: exch, code: c }]);
-  var q = qMap[m + ':' + c] || {};
-  var price = numOrNull_(q.price);
-  var mcap = numOrNull_(q.marketcap);
-  var niTtm = numOrNull_(row.ni_ttm);
+  var quotes = {};
+  try { quotes = readQuotes_([{ market: m, exchange: exch, code: c, name: row.name }]); } catch (e) {}
+  var q = quotes[m + ':' + c];
+  if (!q || !(q.price > 0)) {
+    if (m === 'US' && exch === 'NASDAQ') {
+      try { quotes = readQuotes_([{ market: m, exchange: 'NYSE', code: c, name: row.name }]); q = quotes[m + ':' + c]; } catch (e) {}
+    }
+  }
+  if (!q || !(q.price > 0)) return { ok: false, message: '실시간 시세를 불러오지 못했습니다. (장외·휴장 또는 종목 코드 확인)' };
+
+  var ni = numOrNull_(row.ni_ttm);
+  var mcapLive = (q.marketcap && q.marketcap > 0) ? q.marketcap : null;
   var perOld = numOrNull_(row.per_now);
   var pbrOld = numOrNull_(row.pbr_now);
-  var perLive = (mcap !== null && mcap > 0 && niTtm !== null && niTtm > 0)
-    ? Math.round((mcap / niTtm) * 100) / 100 : null;
-  var pbrLive = (perLive !== null && perOld !== null && perOld > 0 && pbrOld !== null && pbrOld > 0)
+  var perLive = (mcapLive && ni && ni > 0) ? Math.round((mcapLive / ni) * 10) / 10 : null;
+  var pbrLive = (perLive && perOld && perOld > 0 && pbrOld && pbrOld > 0)
     ? Math.round((pbrOld * (perLive / perOld)) * 100) / 100 : null;
+
   return {
-    ok: price !== null,
-    market: m, code: c, price: price, high52: numOrNull_(q.high52), marketcap: mcap,
-    tradetime: q.tradetime ? Utilities.formatDate(q.tradetime, APP.TZ[m] || APP.TZ.KR, 'yyyy-MM-dd HH:mm') : '',
-    per_live: perLive, pbr_live: pbrLive,
+    ok: true, key: m + ':' + c, price: q.price, high52: q.high52 || null,
+    marketcap: mcapLive, per_live: perLive, pbr_live: pbrLive,
+    tradetime: fmtTs_(q.tradetime),
     refreshedAt: nowLocal_('KR', 'yyyy-MM-dd HH:mm:ss')
   };
 }
 
-var MAJOR_NEWS_KR = ['한국경제', '매일경제', '서울경제', '파이낸셜뉴스', '이데일리', '연합뉴스', '조선비즈', '머니투데이', '아시아경제', '헤럴드경제', 'SBS Biz', '비즈니스워치'];
-var MAJOR_NEWS_US = ['Reuters', 'Bloomberg', 'Wall Street Journal', 'WSJ', 'CNBC', 'Financial Times', 'MarketWatch', 'Barron', 'Yahoo Finance', 'Seeking Alpha', 'Investor'];
-
-/** 주요 경제지 기사를 우선 정렬하되, 5건이 안 차면 최신 일반 뉴스로 자동 보충 */
-function fetchMajorNews_(market, query) {
+/** 주요 경제지 우선 + 일반 최신 RSS 폴백(엔비디아 등 최신 이슈 누락 방지) */
+function fetchMajorNews_(market, code, name) {
   var m = String(market || 'KR').toUpperCase();
-  var hl = m === 'KR' ? 'ko&gl=KR&ceid=KR:ko' : 'en-US&gl=US&ceid=US:en';
-  var url = 'https://news.google.com/rss/search?q=' + encodeURIComponent(query) + '&hl=' + hl;
-  var major = [], other = [];
+  var q = m === 'KR' ? (name + ' 주가 OR 실적 OR 공시') : (name + ' OR ' + code + ' stock');
+  var url = m === 'KR'
+    ? 'https://news.google.com/rss/search?q=' + encodeURIComponent(q) + '&hl=ko&gl=KR&ceid=KR:ko'
+    : 'https://news.google.com/rss/search?q=' + encodeURIComponent(q) + '&hl=en-US&gl=US&ceid=US:en';
+  var allow = m === 'KR'
+    ? /(한국경제|한경|매일경제|매경|서울경제|파이낸셜뉴스|머니투데이|이데일리|조선비즈|연합뉴스|연합인포맥스|아시아경제|헤럴드경제|비즈니스워치)/i
+    : /(Reuters|Bloomberg|Wall Street Journal|WSJ|Financial Times|CNBC|Barron|MarketWatch|Yahoo Finance|Seeking Alpha|Investor's Business Daily|AP News)/i;
+  var majorList = [], otherList = [];
   try {
     var xml = UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText();
     var doc = XmlService.parse(xml);
-    var items = doc.getRootElement().getChild('channel').getChildren('item');
-    var allow = m === 'KR' ? MAJOR_NEWS_KR : MAJOR_NEWS_US;
-    for (var i = 0; i < items.length && (major.length + other.length) < 12; i++) {
-      var title = items[i].getChildText('title') || '';
-      var link = items[i].getChildText('link') || '';
-      var pub = items[i].getChildText('pubDate') || '';
+    var ch = doc.getRootElement().getChild('channel');
+    if (!ch) return [];
+    var items = ch.getChildren('item');
+    for (var i = 0; i < items.length && (majorList.length < 5 || otherList.length < 5); i++) {
+      var title = String(items[i].getChildText('title') || '');
+      var link = String(items[i].getChildText('link') || '');
+      var pub = fmtTs_(items[i].getChildText('pubDate') || '').slice(0, 10);
       var srcEl = items[i].getChild('source');
-      var src = srcEl ? srcEl.getText() : '';
-      var obj = { title: title, link: link, source: src || '뉴스', date: pub ? pub.slice(0, 16) : '' };
-      var isMaj = allow.some(function (a) { return src.indexOf(a) >= 0 || title.indexOf(a) >= 0; });
-      if (isMaj) major.push(obj);
-      else other.push(obj);
+      var src = srcEl ? String(srcEl.getText() || '') : '';
+      var rec = { title: title.replace(/\s*-\s*[^-]+$/, '').slice(0, 110), source: src || '뉴스', date: pub, url: link };
+      if (allow.test(src) || allow.test(title)) {
+        if (majorList.length < 5) majorList.push(rec);
+      } else if (otherList.length < 5) {
+        otherList.push(rec);
+      }
     }
   } catch (e) {}
-  return major.concat(other).slice(0, 5);
+  return majorList.concat(otherList).slice(0, 5);
 }
 
 function getStockExtras(market, code, name) {
@@ -572,123 +758,176 @@ function getStockExtras(market, code, name) {
   var c = Lib.normCode(m, code);
   var nm = String(name || c);
   var filings = [];
-  var filingLink = '';
 
   if (m === 'KR') {
-    var uRow = safeTable_('universe').filter(function (r) { return Lib.normCode('KR', r.code) === c; })[0];
-    var cc = uRow && uRow.corp_code ? String(uRow.corp_code) : '';
-    filingLink = 'https://dart.fss.or.kr/dsab007/main.do';
-    try {
-      var key = props_().getProperty('DART_KEY');
-      if (key && cc) {
-        var bgn = Lib.addDays(todayLocal_('KR'), -180).replace(/-/g, '');
-        var url = 'https://opendart.fss.or.kr/api/list.json?crtfc_key=' + encodeURIComponent(key) +
-          '&corp_code=' + encodeURIComponent(cc) + '&bgn_de=' + bgn + '&page_count=5';
-        var j = JSON.parse(UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText());
-        if (j && j.status === '000' && j.list) {
-          filings = j.list.slice(0, 5).map(function (it) {
-            var d = String(it.rcept_dt || '');
+    var dartKey = '';
+    try { dartKey = String(props_().getProperty('DART_KEY') || '').trim(); } catch (e) {}
+    var uni = safeTable_('universe').filter(function (u) { return Lib.normCode('KR', u.code) === c; })[0];
+    var corpCode = uni && uni.corp_code ? String(uni.corp_code).padStart(8, '0') : '';
+    if (dartKey && corpCode) {
+      try {
+        var bgn = Utilities.formatDate(new Date(Date.now() - 180 * 86400000), 'Asia/Seoul', 'yyyyMMdd');
+        var u = 'https://opendart.fss.or.kr/api/list.json?crtfc_key=' + encodeURIComponent(dartKey) +
+          '&corp_code=' + encodeURIComponent(corpCode) + '&bgn_de=' + bgn + '&page_count=5';
+        var res = JSON.parse(UrlFetchApp.fetch(u, { muteHttpExceptions: true }).getContentText());
+        if (res && res.status === '000' && res.list) {
+          filings = res.list.slice(0, 5).map(function (x) {
             return {
-              date: d.length === 8 ? d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8) : d,
-              title: String(it.report_nm || ''),
-              url: it.rcept_no ? 'https://dart.fss.or.kr/dsaf001/main.do?rcpNo=' + it.rcept_no : filingLink
+              date: String(x.rcept_dt || '').replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'),
+              title: String(x.report_nm || ''),
+              url: 'https://dart.fss.or.kr/dsaf001/main.do?rcpNo=' + encodeURIComponent(x.rcept_no || '')
             };
           });
         }
-      }
-    } catch (e) {}
+      } catch (e) {}
+    }
   } else {
-    var usRow = safeTable_('universe_us').filter(function (r) { return Lib.normCode('US', r.code) === c; })[0];
-    var cik = usRow && usRow.cik ? String(usRow.cik).replace(/^0+/, '') : '';
-    filingLink = cik
-      ? 'https://www.sec.gov/edgar/browse/?CIK=' + ('0000000000' + cik).slice(-10)
-      : 'https://www.sec.gov/edgar/searchedgar/companysearch';
-    filings = [{ date: 'SEC EDGAR', title: nm + ' 공식 10-K / 10-Q / 8-K 공시 바로가기', url: filingLink }];
+    filings.push({
+      date: 'SEC EDGAR',
+      title: nm + ' 공식 10-K / 10-Q / 8-K 공시 바로가기',
+      url: 'https://www.sec.gov/edgar/search/#/q=' + encodeURIComponent(c)
+    });
   }
 
-  var qNews = m === 'KR' ? (nm + ' 주식') : (nm.split(' ')[0] + ' OR ' + c + ' stock');
-  var news = fetchMajorNews_(m, qNews);
-  var communityLinks = m === 'KR'
-    ? [
-        { label: '네이버 금융 종목토론실 (미확인 의견)', url: 'https://finance.naver.com/item/board.naver?code=' + encodeURIComponent(c) },
-        { label: 'DART 전자공시', url: filingLink }
-      ]
-    : [
-        { label: 'Yahoo Finance Conversations (미확인 의견)', url: 'https://finance.yahoo.com/quote/' + encodeURIComponent(c) + '/community/' },
-        { label: 'SEC EDGAR 공시', url: filingLink }
-      ];
+  var news = fetchMajorNews_(m, c, nm);
+  var communityLinks = m === 'KR' ? [
+    { label: '네이버 금융 종목토론실 (참고용)', url: 'https://finance.naver.com/item/board.naver?code=' + encodeURIComponent(c) },
+    { label: 'DART 전자공시 검색', url: 'https://dart.fss.or.kr/dsab007/main.do?option=corp&textCrpNm=' + encodeURIComponent(nm) }
+  ] : [
+    { label: 'Yahoo Finance Conversations (참고용)', url: 'https://finance.yahoo.com/quote/' + encodeURIComponent(c) + '/community/' },
+    { label: 'SEC EDGAR 공식 공시', url: 'https://www.sec.gov/edgar/search/#/q=' + encodeURIComponent(c) }
+  ];
 
   return { filings: filings, news: news, communityLinks: communityLinks };
 }
 
-function callGeminiJson_(prompt, asJson) {
+/** v0.8.7: x-goog-api-key 공식 헤더 인증 + 최신 gemini-3.8-flash 사고 깊이(low/high) + Google Search Grounding + 모델 폴백 */
+function callGeminiJson_(prompt, asJson, opts) {
+  opts = opts || {};
   var key = String(props_().getProperty('GEMINI_API_KEY') || '').trim();
   if (!key) return { ok: false, needKey: true, message: '시트 메뉴 「종목 감시 → ⑦-2 Gemini API 키 저장」에 키를 먼저 등록해 주세요.' };
-  var url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(key);
-  var body = {
-    contents: [{ parts: [{ text: prompt }] }],
-    generationConfig: asJson ? { responseMimeType: 'application/json', temperature: 0.3 } : { temperature: 0.3 }
-  };
-  try {
-    var resp = UrlFetchApp.fetch(url, {
-      method: 'post',
-      contentType: 'application/json',
-      payload: JSON.stringify(body),
-      muteHttpExceptions: true
-    });
-    var code = resp.getResponseCode();
-    var txt = resp.getContentText();
-    if (code >= 400) return { ok: false, message: 'Gemini API 오류(' + code + '): 키 또는 할당량을 확인해 주세요.' };
-    var parsed = JSON.parse(txt);
-    var out = parsed && parsed.candidates && parsed.candidates[0] && parsed.candidates[0].content && parsed.candidates[0].content.parts && parsed.candidates[0].content.parts[0]
-      ? String(parsed.candidates[0].content.parts[0].text || '') : '';
-    if (!out) return { ok: false, message: 'AI 응답이 비어 있어요.' };
-    return { ok: true, text: out };
-  } catch (e) {
-    return { ok: false, message: 'AI 호출 실패: ' + Lib.maskKeys(e && e.message ? e.message : e) };
+  var deep = Boolean(opts.deep);
+  var useSearch = Boolean(opts.useSearch);
+  var attempts = deep
+    ? [
+        { model: 'gemini-3.8-flash', think: 'HIGH', search: useSearch },
+        { model: 'gemini-3.8-flash', think: 'HIGH', search: false },
+        { model: 'gemini-2.5-flash', think: null, search: false }
+      ]
+    : [
+        { model: 'gemini-3.8-flash', think: 'LOW', search: false },
+        { model: 'gemini-2.5-flash', think: null, search: false },
+        { model: 'gemini-2.0-flash', think: null, search: false }
+      ];
+
+  var lastErr = '알 수 없는 오류';
+  for (var i = 0; i < attempts.length; i++) {
+    var at = attempts[i];
+    var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + at.model + ':generateContent';
+    var genCfg = {};
+    if (asJson && !at.search) genCfg.responseMimeType = 'application/json';
+    if (at.think) genCfg.thinkingConfig = { thinkingLevel: at.think };
+    else genCfg.temperature = 0.3;
+    var body = { contents: [{ parts: [{ text: prompt }] }], generationConfig: genCfg };
+    if (at.search) body.tools = [{ google_search: {} }];
+    try {
+      var resp = UrlFetchApp.fetch(url, {
+        method: 'post',
+        contentType: 'application/json',
+        headers: { 'x-goog-api-key': key },
+        payload: JSON.stringify(body),
+        muteHttpExceptions: true
+      });
+      var code = resp.getResponseCode ? resp.getResponseCode() : 200;
+      var txt = resp.getContentText();
+      if (code >= 400) {
+        var detail = '';
+        try {
+          var ej = JSON.parse(txt);
+          detail = ej && ej.error && ej.error.message ? String(ej.error.message) : '';
+        } catch (e2) {}
+        lastErr = 'Gemini API 오류(' + code + ', ' + at.model + '): ' + Lib.maskKeys(detail || '키·할당량을 확인해 주세요.');
+        if (i + 1 < attempts.length && (code === 400 || code === 404 || code === 429)) continue;
+        return { ok: false, message: lastErr };
+      }
+      var parsed = JSON.parse(txt);
+      var cand = parsed && parsed.candidates && parsed.candidates[0];
+      var parts = cand && cand.content && cand.content.parts ? cand.content.parts : [];
+      var out = '';
+      for (var pi = 0; pi < parts.length; pi++) {
+        if (parts[pi] && parts[pi].text && !parts[pi].thought) out += String(parts[pi].text);
+      }
+      if (!out && parts[0] && parts[0].text) out = String(parts[0].text);
+      if (!out) { lastErr = 'AI 응답이 비어 있어요.'; continue; }
+      var sources = [];
+      try {
+        var chunks = cand && cand.groundingMetadata && cand.groundingMetadata.groundingChunks ? cand.groundingMetadata.groundingChunks : [];
+        chunks.forEach(function (ch) {
+          if (ch && ch.web && ch.web.uri && sources.length < 4) {
+            sources.push({ title: String(ch.web.title || '참고 출처').slice(0, 60), url: String(ch.web.uri) });
+          }
+        });
+      } catch (e3) {}
+      return { ok: true, text: out, model: at.model, usedSearch: at.search, sources: sources };
+    } catch (e) {
+      lastErr = 'AI 호출 실패: ' + Lib.maskKeys(e && e.message ? e.message : e);
+    }
   }
+  return { ok: false, message: lastErr };
 }
 
-/** v0.8.5: 1클릭 AI 정성 분석 생성 → qual 탭 자동 저장 */
-function generateQualAI(market, code, name) {
+/** v0.8.7: 2단 AI 정성 분석(mode='fast' 빠른 분석 / mode='deep' 심층+실시간 검색+B11 3분법·A4·R4) → qual 탭 자동 저장 */
+function generateQualAI(market, code, name, mode) {
   var m = String(market || 'KR').toUpperCase();
   var c = Lib.normCode(m, code);
   var nm = String(name || c);
+  var isDeep = String(mode || 'fast') === 'deep';
   var ex = getStockExtras(m, c, nm);
   var tabName = m === 'US' ? 'scores_us' : 'scores';
   var row = safeTable_(tabName).filter(function (r) { return Lib.normCode(m, r.code) === c; })[0] || {};
   var ctxLines = [
     '종목: ' + nm + ' (' + m + ':' + c + ', 업종코드 ' + (row.sector || 'N/A') + ')',
-    '최근 보고서: ' + (row.latest_report || 'N/A') + ', ROE: ' + (row.roe || 'N/A') + ', PER: ' + (row.per_now || 'N/A') + ', PBR: ' + (row.pbr_now || 'N/A') + ', 주주환원율: ' + (row.shr || 'N/A'),
+    '정량 점수: 총점 ' + (row.total || 'N/A') + ' (수익성 ' + (row.sub_profit || 'N/A') + ', 이익의질 ' + (row.sub_quality || 'N/A') + ', 성장성 ' + (row.sub_growth || 'N/A') + ', 저평가 ' + (row.sub_value || 'N/A') + ', 주주환원 ' + (row.sub_return || 'N/A') + ', N/A 채움: ' + (row.na_filled || '없음') + ')',
+    '핵심 지표: 보고서 ' + (row.latest_report || 'N/A') + ', ROE ' + (row.roe || 'N/A') + ', PER ' + (row.per_now || 'N/A') + '(5년위치 ' + (row.per_pct || 'N/A') + '), PBR ' + (row.pbr_now || 'N/A') + '(5년위치 ' + (row.pbr_pct || 'N/A') + '), 순차입금/EBITDA ' + (row.netdebt_ebitda || 'N/A') + ', 주주환원율 ' + (row.shr || 'N/A'),
     '최근 공시: ' + (ex.filings || []).map(function (f) { return f.date + ' ' + f.title; }).join(' | '),
     '최근 뉴스: ' + (ex.news || []).map(function (n) { return n.source + ': ' + n.title; }).join(' | ')
   ].join('\n');
 
   var prompt = [
-    '너는 개인 투자자의 종목 감시 도구를 돕는 객관적 기업 분석가다.',
-    '원칙: 매수·매도 추천, 목표 주가, 목표 비중, 승률 제시는 절대 금지한다. 확인되지 않은 수치는 추정이라고 표시한다.',
-    '아래 정보를 바탕으로 한국어 JSON 객체만 반환해라. 키 목록:',
-    'rev_mix (주요 사업부 매출 구성 1줄 요약),',
+    '너는 개인 투자자의 종목 감시 도구를 돕는 객관적 기업 분석가다. 존댓말 해요체로 간결하고 명확하게 작성해라.',
+    '원칙: 매수·매도 추천, 고정 등급, 목표 주가, 목표 비중, 승률·수익 확률 제시는 절대 금지한다. 확인되지 않은 수치는 추정이라고 표시한다.',
+    isDeep
+      ? '심층 분석 모드: 최신 분기 실적·사업부 동향·지배구조/주주환원(A4 말과 숫자·밸류트랩 사실)·B11 3분법(좋은 회사/좋은 가격/좋은 타이밍 중 확인된 사실)을 반영해 각 항목을 근거 중심 2문장으로 깊이 있게 작성해라.'
+      : '빠른 분석 모드: 정량 강점·감점 근거와 공시·뉴스를 바탕으로 핵심만 1문장씩 명확히 요약해라.',
+    '반드시 순수 JSON 객체만 반환해라(마크다운 설명 금지). 키 목록:',
+    'summary_line (상단 1줄 객관적 종합 요약: 해자·핵심 강점·반드시 점검할 리스크 1줄),',
+    'rev_mix (주요 사업부 매출 구성과 이익 동인),',
     'moat_level ("넓음" 또는 "보통" 또는 "좁음"),',
     'moat_tags (경제적 해자 핵심 키워드 2~3개, 쉼표 구분),',
-    'swot_s (강점 1문장), swot_w (약점 1문장), swot_o (기회 1문장), swot_t (위협 1문장),',
-    'pre_mortem (사전 부검: 어떤 사업·재무 신호가 오면 기존 가정을 재점검해야 하는지 1문장).',
+    'swot_s (강점 · 정량 근거 포함), swot_w (약점 · 감점/밸류트랩/말과 숫자 점검 포함), swot_o (기회 · 촉매), swot_t (위협 · 약세 최강 논거),',
+    'pre_mortem (R4 사전 부검: 1~3년 뒤 판단이 틀렸다면 먼저 무너질 착시 지표 1개와 조기 경보 지표 1~2개).',
     '', ctxLines
   ].join('\n');
 
-  var res = callGeminiJson_(prompt, true);
+  var res = callGeminiJson_(prompt, true, { deep: isDeep, useSearch: isDeep });
   if (!res.ok) return res;
   try {
-    var q = JSON.parse(res.text);
+    var raw = String(res.text || '').replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/, '').trim();
+    var mObj = raw.match(/\{[\s\S]*\}/);
+    var q = JSON.parse(mObj ? mObj[0] : raw);
     var updatedAt = saveQualNote_(m, c, nm, q);
     q.updated_at = updatedAt;
+    q.mode = isDeep ? 'deep' : 'fast';
+    q.model = res.model || '';
+    q.usedSearch = Boolean(res.usedSearch);
+    q.sources = res.sources || [];
     return { ok: true, qual: q };
   } catch (e) {
     return { ok: false, message: 'AI JSON 파싱 실패: 다시 시도해 주세요.' };
   }
 }
 
-/** v0.8.5: 종목 상세 숨김 아코디언 펼칠 때만 1종목 공시·뉴스·커뮤니티 이슈 AI 요약 */
+/** 종목 상세 숨김 아코디언 펼칠 때만 1종목 공시·뉴스·커뮤니티 이슈 AI 요약 */
 function getCommunitySummary(market, code, name) {
   var m = String(market || 'KR').toUpperCase();
   var c = Lib.normCode(m, code);
@@ -700,8 +939,7 @@ function getCommunitySummary(market, code, name) {
   var key = String(props_().getProperty('GEMINI_API_KEY') || '').trim();
   if (!key) {
     return {
-      ok: true,
-      hasAI: false,
+      ok: true, hasAI: false,
       summary: '시트 메뉴 「종목 감시 → ⑦-2 Gemini API 키 저장」에 키를 등록하면 최근 공시·뉴스·시장 논점 3~4줄 AI 요약이 여기에 표시돼요.',
       communityLinks: ex.communityLinks
     };
@@ -712,11 +950,363 @@ function getCommunitySummary(market, code, name) {
     '[공시]\n' + (filTxt || '없음'),
     '[뉴스]\n' + (newsTxt || '없음')
   ].join('\n\n');
-  var res = callGeminiJson_(prompt, false);
+  var res = callGeminiJson_(prompt, false, { deep: false, useSearch: false });
   return {
-    ok: true,
-    hasAI: res.ok,
+    ok: true, hasAI: res.ok,
     summary: res.ok ? res.text : res.message,
     communityLinks: ex.communityLinks
   };
+}
+
+/** v0.8.7: 종목 상세 접이식 기술적 분석 (B10 차트·변동성 + Code.gs evalEntry + 엉드루 윌리엄스%R·상대강도, 15분 캐시) */
+function calcSmaSeries_(arr, n) {
+  var out = [];
+  for (var i = 0; i < arr.length; i++) {
+    if (i + 1 < n) { out.push(null); continue; }
+    var sum = 0;
+    for (var j = i - n + 1; j <= i; j++) sum += arr[j];
+    out.push(sum / n);
+  }
+  return out;
+}
+function calcEmaSeries_(arr, n) {
+  var out = [];
+  if (!arr.length) return out;
+  var k = 2 / (n + 1);
+  var prev = arr[0];
+  out.push(prev);
+  for (var i = 1; i < arr.length; i++) {
+    prev = arr[i] * k + prev * (1 - k);
+    out.push(prev);
+  }
+  return out;
+}
+function calcAnnVol_(closes, n) {
+  if (closes.length < n + 1) return null;
+  var slice = closes.slice(-(n + 1));
+  var rets = [];
+  for (var i = 1; i < slice.length; i++) {
+    if (slice[i - 1] > 0 && slice[i] > 0) rets.push(Math.log(slice[i] / slice[i - 1]));
+  }
+  if (rets.length < 2) return null;
+  var mean = rets.reduce(function (a, b) { return a + b; }, 0) / rets.length;
+  var variance = rets.reduce(function (a, b) { return a + Math.pow(b - mean, 2); }, 0) / (rets.length - 1);
+  return Math.round(Math.sqrt(variance * 252) * 1000) / 10;
+}
+
+function getStockTechnical(market, code) {
+  var m = String(market || 'KR').toUpperCase();
+  var c = Lib.normCode(m, code);
+  var cacheKey = 'tech_v1_' + m + '_' + c;
+  try {
+    var cached = CacheService.getScriptCache().get(cacheKey);
+    if (cached) return JSON.parse(cached);
+  } catch (e) {}
+
+  var benchSym = m === 'KR' ? '069500.KS' : 'SPY';
+  var syms = [];
+  if (m === 'KR') {
+    var uni = safeTable_('universe').filter(function (u) { return Lib.normCode('KR', u.code) === c; })[0];
+    var isKq = uni && /KOSDAQ/i.test(String(uni.market_div || ''));
+    syms = isKq ? [c + '.KQ', c + '.KS'] : [c + '.KS', c + '.KQ'];
+  } else {
+    syms = [c.replace(/\./g, '-')];
+  }
+
+  var fetchChart = function (symList) {
+    var reqs = symList.map(function (sym) {
+      return { url: 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(sym) + '?range=1y&interval=1d', muteHttpExceptions: true, headers: { 'User-Agent': 'Mozilla/5.0' } };
+    });
+    return UrlFetchApp.fetchAll ? UrlFetchApp.fetchAll(reqs) : reqs.map(function (rq) { return UrlFetchApp.fetch(rq.url, rq); });
+  };
+
+  var resps = [];
+  try { resps = fetchChart([syms[0], benchSym]); } catch (e) { return { ok: false, message: '일봉 데이터를 불러오지 못했어요.' }; }
+
+  var parseBars = function (resp) {
+    try {
+      if (!resp || (resp.getResponseCode && resp.getResponseCode() >= 400)) return null;
+      var j = JSON.parse(resp.getContentText());
+      var res = j && j.chart && j.chart.result && j.chart.result[0];
+      if (!res || !res.timestamp || !res.indicators || !res.indicators.quote || !res.indicators.quote[0]) return null;
+      var ts = res.timestamp, q = res.indicators.quote[0];
+      var bars = [];
+      for (var i = 0; i < ts.length; i++) {
+        var cl = q.close && q.close[i];
+        if (cl === null || cl === undefined || !isFinite(cl) || cl <= 0) continue;
+        bars.push({
+          date: fmtTs_(new Date(ts[i] * 1000)).slice(0, 10),
+          high: (q.high && isFinite(q.high[i]) && q.high[i] > 0) ? q.high[i] : cl,
+          low: (q.low && isFinite(q.low[i]) && q.low[i] > 0) ? q.low[i] : cl,
+          close: cl,
+          volume: (q.volume && isFinite(q.volume[i]) && q.volume[i] >= 0) ? q.volume[i] : 0
+        });
+      }
+      return bars.length >= 25 ? bars : null;
+    } catch (e) { return null; }
+  };
+
+  var bars = parseBars(resps[0]);
+  if (!bars && syms.length > 1) {
+    try { bars = parseBars(fetchChart([syms[1]])[0]); } catch (e) {}
+  }
+  if (!bars) return { ok: false, message: '1년 일봉 데이터를 찾지 못했어요 (상장 기간 부족 또는 시세 미지원).' };
+  var benchBars = parseBars(resps[1]);
+
+  var n = bars.length;
+  var closes = bars.map(function (b) { return b.close; });
+  var highs = bars.map(function (b) { return b.high; });
+  var lows = bars.map(function (b) { return b.low; });
+  var vols = bars.map(function (b) { return b.volume; });
+  var price = closes[n - 1];
+
+  var s5Arr = calcSmaSeries_(closes, 5), s20Arr = calcSmaSeries_(closes, 20), s60Arr = calcSmaSeries_(closes, 60);
+  var s150Arr = calcSmaSeries_(closes, 150), s200Arr = calcSmaSeries_(closes, 200);
+  var s5 = s5Arr[n - 1], s20 = s20Arr[n - 1], s60 = s60Arr[n - 1], s150 = s150Arr[n - 1], s200 = s200Arr[n - 1];
+  var s20Prev5 = n >= 6 ? s20Arr[n - 6] : null;
+  var s20Dir = (s20 && s20Prev5) ? (s20 > s20Prev5 * 1.001 ? '상승' : (s20 < s20Prev5 * 0.999 ? '하락' : '보합')) : 'N/A';
+  var s200Prev21 = n >= 22 ? s200Arr[n - 22] : null;
+  var s200Rising = (s200 && s200Prev21) ? (s200 > s200Prev21) : null;
+  var align52060 = (s5 && s20 && s60) ? (s5 > s20 && s20 > s60 ? '정배열' : (s5 < s20 && s20 < s60 ? '역배열' : '혼조')) : 'N/A';
+  var align150200 = (s150 && s200) ? (s150 > s200 ? 'PASS' : 'FAIL') : 'N/A';
+  var gap200Pct = (s200 && s200 > 0) ? Math.round(((price - s200) / s200) * 1000) / 10 : null;
+
+  // 볼린저밴드 (20, 2σ)
+  var bbUpper = [], bbLower = [];
+  for (var i = 0; i < n; i++) {
+    if (i < 19) { bbUpper.push(null); bbLower.push(null); continue; }
+    var avg = s20Arr[i], sq = 0;
+    for (var j = i - 19; j <= i; j++) sq += Math.pow(closes[j] - avg, 2);
+    var sd = Math.sqrt(sq / 20);
+    bbUpper.push(avg + 2 * sd);
+    bbLower.push(avg - 2 * sd);
+  }
+  var bbU = bbUpper[n - 1], bbL = bbLower[n - 1], bbM = s20;
+  var bbPctB = (bbU && bbL && bbU > bbL) ? Math.round(((price - bbL) / (bbU - bbL)) * 100) : null;
+  var bbWidth = (bbU && bbL && bbM > 0) ? Math.round(((bbU - bbL) / bbM) * 1000) / 10 : null;
+
+  // RSI(14) & Williams %R(14) & MACD(12,26,9)
+  var rsi14 = null;
+  if (n >= 15) {
+    var gains = 0, losses = 0;
+    for (var r = n - 14; r < n; r++) {
+      var diff = closes[r] - closes[r - 1];
+      if (diff > 0) gains += diff; else losses -= diff;
+    }
+    var avgG = gains / 14, avgL = losses / 14;
+    rsi14 = avgL === 0 ? 100 : Math.round((100 - (100 / (1 + avgG / avgL))) * 10) / 10;
+  }
+  var willR14 = null;
+  if (n >= 14) {
+    var hi14 = Math.max.apply(null, highs.slice(-14));
+    var lo14 = Math.min.apply(null, lows.slice(-14));
+    if (hi14 > lo14) willR14 = Math.round(((hi14 - price) / (hi14 - lo14)) * -1000) / 10;
+  }
+  var ema12 = calcEmaSeries_(closes, 12), ema26 = calcEmaSeries_(closes, 26);
+  var macdLine = closes.map(function (_, idx) { return ema12[idx] - ema26[idx]; });
+  var sigLine = calcEmaSeries_(macdLine, 9);
+  var macdVal = Math.round(macdLine[n - 1] * 100) / 100;
+  var macdSig = Math.round(sigLine[n - 1] * 100) / 100;
+  var macdHist = Math.round((macdVal - macdSig) * 100) / 100;
+
+  // ATR(14) · ATR(22) · 연율 변동성 σ20 / σ60
+  var atr14 = Lib.atr(bars.slice(-30), 14);
+  var atr22 = Lib.atr(bars.slice(-40), 22);
+  var atrMult = numOrNull_(getSetting_('ATR_MULT', 3)) || 3;
+  var estStop = (atr22 && atr22 > 0) ? Math.max(0, price - atrMult * atr22) : null;
+  if (estStop !== null) estStop = m === 'KR' ? Math.round(estStop) : Math.round(estStop * 100) / 100;
+  var estStopGapPct = (estStop !== null && price > 0) ? Math.round(((price - estStop) / price) * 1000) / 10 : null;
+  var vol20 = calcAnnVol_(closes, 20), vol60 = calcAnnVol_(closes, 60);
+  var volRatio2060 = (vol20 && vol60 && vol60 > 0) ? Math.round((vol20 / vol60) * 100) / 100 : null;
+
+  // 52주 위치 · MDD · 20일 거래량 배수 · 지수 대비 상대강도(1M/3M/6M)
+  var hi52 = Math.max.apply(null, highs), lo52 = Math.min.apply(null, lows);
+  var pos52 = hi52 > lo52 ? Math.round(((price - lo52) / (hi52 - lo52)) * 100) : null;
+  var mdd52 = hi52 > 0 ? Math.round(((price - hi52) / hi52) * 1000) / 10 : null;
+  var volAvg20 = n >= 21 ? (vols.slice(-21, -1).reduce(function (a, b) { return a + b; }, 0) / 20) : null;
+  var volRatio20d = (volAvg20 && volAvg20 > 0) ? Math.round((vols[n - 1] / volAvg20) * 100) / 100 : null;
+
+  var relRet = function (days) {
+    if (!benchBars || n <= days || benchBars.length <= days) return null;
+    var rStock = (price / closes[n - 1 - days] - 1) * 100;
+    var bNow = benchBars[benchBars.length - 1].close, bPrev = benchBars[benchBars.length - 1 - days].close;
+    if (!(bPrev > 0)) return null;
+    return Math.round((rStock - (bNow / bPrev - 1) * 100) * 10) / 10;
+  };
+  var rs1m = relRet(21), rs3m = relRet(63), rs6m = relRet(126);
+
+  var rsiLbl = rsi14 === null ? 'N/A' : (rsi14 >= 70 ? '과열' : (rsi14 <= 30 ? '과매도' : '중립'));
+  var bbLbl = bbPctB === null ? 'N/A' : (bbPctB >= 80 ? '상단 부근' : (bbPctB <= 20 ? '하단 부근' : '중단'));
+  var oneLine = [
+    '20일선 ' + (price >= s20 ? '위' : '아래') + '(' + s20Dir + ')',
+    '5·20·60 ' + align52060,
+    'RSI ' + (rsi14 !== null ? rsi14 + '(' + rsiLbl + ')' : 'N/A'),
+    '볼린저 ' + bbLbl + (bbPctB !== null ? '(%B ' + bbPctB + '%)' : ''),
+    volRatio2060 !== null ? ('변동성 평소 대비 ' + volRatio2060 + '배') : ''
+  ].filter(Boolean).join(' · ');
+
+  var win = Math.min(n, 120);
+  var out = {
+    ok: true, asOf: bars[n - 1].date, price: price, oneLine: oneLine,
+    sma5: s5, sma20: s20, sma20Dir: s20Dir, sma60: s60, sma150: s150, sma200: s200,
+    sma200Rising: s200Rising, align52060: align52060, align150200: align150200, gap200Pct: gap200Pct,
+    bbUpper: bbU, bbMid: bbM, bbLower: bbL, bbPctB: bbPctB, bbWidth: bbWidth,
+    rsi14: rsi14, willR14: willR14, macd: macdVal, macdSig: macdSig, macdHist: macdHist,
+    atr14: atr14 ? Math.round(atr14 * 100) / 100 : null,
+    atr22: atr22 ? Math.round(atr22 * 100) / 100 : null,
+    atrMult: atrMult, estStop: estStop, estStopGapPct: estStopGapPct,
+    vol20: vol20, vol60: vol60, volRatio2060: volRatio2060,
+    pos52: pos52, mdd52: mdd52, volRatio20d: volRatio20d,
+    rs1m: rs1m, rs3m: rs3m, rs6m: rs6m,
+    chart: {
+      dates: bars.slice(-win).map(function (b) { return b.date; }),
+      closes: closes.slice(-win),
+      sma20: s20Arr.slice(-win),
+      sma200: s200Arr.slice(-win),
+      bbU: bbUpper.slice(-win),
+      bbL: bbLower.slice(-win)
+    }
+  };
+  try { CacheService.getScriptCache().put(cacheKey, JSON.stringify(out), 900); } catch (e) {}
+  return out;
+}
+
+/** v0.8.7: 한·미 섹터 ETF 실시간 흐름 + 지수 200일선 이격률 + 52주 신고가 근접(-15% 이내) 배지(15분 캐시) */
+function fetchEtfMetricsBatch_(items) {
+  var reqs = items.map(function (it) {
+    return {
+      url: 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(it.sym) + '?range=1y&interval=1d',
+      muteHttpExceptions: true,
+      headers: { 'User-Agent': 'Mozilla/5.0' }
+    };
+  });
+  var resps = [];
+  try {
+    if (UrlFetchApp.fetchAll) resps = UrlFetchApp.fetchAll(reqs);
+    else resps = reqs.map(function (rq) { return UrlFetchApp.fetch(rq.url, rq); });
+  } catch (e) {
+    return items.map(function (it) { return { sector: it.sector, sym: it.sym, label: it.label, ok: false }; });
+  }
+  return items.map(function (it, idx) {
+    try {
+      var r = resps[idx];
+      if (!r || (r.getResponseCode && r.getResponseCode() >= 400)) return { sector: it.sector, sym: it.sym, label: it.label, ok: false };
+      var j = JSON.parse(r.getContentText());
+      var res = j && j.chart && j.chart.result && j.chart.result[0];
+      if (!res) return { sector: it.sector, sym: it.sym, label: it.label, ok: false };
+      var meta = res.meta || {};
+      var q = (res.indicators && res.indicators.quote && res.indicators.quote[0]) || {};
+      var closes = (q.close || []).filter(function (v) { return v !== null && isFinite(v) && v > 0; });
+      var vols = (q.volume || []).filter(function (v) { return v !== null && isFinite(v) && v >= 0; });
+      var highs = (q.high || []).filter(function (v) { return v !== null && isFinite(v) && v > 0; });
+      var lows = (q.low || []).filter(function (v) { return v !== null && isFinite(v) && v > 0; });
+      var price = numOrNull_(meta.regularMarketPrice) || (closes.length ? closes[closes.length - 1] : null);
+      var prev1 = closes.length >= 2 ? closes[closes.length - 2] : numOrNull_(meta.chartPreviousClose);
+      var prev5 = closes.length >= 6 ? closes[closes.length - 6] : (closes.length ? closes[0] : null);
+      var chg1d = (price && prev1 > 0) ? Math.round(((price - prev1) / prev1) * 1000) / 10 : null;
+      var chg5d = (price && prev5 > 0) ? Math.round(((price - prev5) / prev5) * 1000) / 10 : null;
+      var hi52 = numOrNull_(meta.fiftyTwoWeekHigh) || (highs.length ? Math.max.apply(null, highs) : null);
+      var lo52 = numOrNull_(meta.fiftyTwoWeekLow) || (lows.length ? Math.min.apply(null, lows) : null);
+      var pos52 = (price && hi52 && lo52 && hi52 > lo52) ? Math.round(((price - lo52) / (hi52 - lo52)) * 100) : null;
+      var fromHighPct = (price && hi52 > 0) ? Math.round(((price - hi52) / hi52) * 1000) / 10 : null;
+      var nearHigh52 = fromHighPct !== null && fromHighPct >= -15;
+      var sma200 = closes.length >= 200 ? (closes.slice(-200).reduce(function (a, b) { return a + b; }, 0) / 200) : null;
+      var gap200Pct = (price && sma200 > 0) ? Math.round(((price - sma200) / sma200) * 1000) / 10 : null;
+      var volNow = vols.length ? vols[vols.length - 1] : null;
+      var volHist = vols.slice(-21, -1);
+      var volAvg = volHist.length ? (volHist.reduce(function (a, b) { return a + b; }, 0) / volHist.length) : null;
+      var volRatio = (volNow !== null && volAvg && volAvg > 0) ? Math.round((volNow / volAvg) * 100) / 100 : null;
+      return {
+        sector: it.sector, sym: it.sym, label: it.label, ok: true,
+        price: price, chg1d: chg1d, chg5d: chg5d, pos52: pos52, fromHighPct: fromHighPct, nearHigh52: nearHigh52,
+        gap200Pct: gap200Pct, volRatio: volRatio
+      };
+    } catch (e) {
+      return { sector: it.sector, sym: it.sym, label: it.label, ok: false };
+    }
+  });
+}
+
+function getSectorFlow() {
+  var cacheKey = 'sector_flow_v2';
+  try {
+    var cached = CacheService.getScriptCache().get(cacheKey);
+    if (cached) return JSON.parse(cached);
+  } catch (e) {}
+
+  var usSpecs = [
+    { sector: '__BENCH__', sym: 'SPY', label: 'S&P 500' },
+    { sector: '정보기술(IT)', sym: 'XLK', label: 'XLK' },
+    { sector: '커뮤니케이션 서비스', sym: 'XLC', label: 'XLC' },
+    { sector: '자유소비재', sym: 'XLY', label: 'XLY' },
+    { sector: '필수소비재', sym: 'XLP', label: 'XLP' },
+    { sector: '헬스케어', sym: 'XLV', label: 'XLV' },
+    { sector: '금융', sym: 'XLF', label: 'XLF' },
+    { sector: '산업재', sym: 'XLI', label: 'XLI' },
+    { sector: '소재', sym: 'XLB', label: 'XLB' },
+    { sector: '에너지', sym: 'XLE', label: 'XLE' },
+    { sector: '유틸리티', sym: 'XLU', label: 'XLU' },
+    { sector: '부동산', sym: 'XLRE', label: 'XLRE' }
+  ];
+  var krSpecs = [
+    { sector: '__BENCH__', sym: '069500.KS', label: 'KODEX 200' },
+    { sector: '정보기술(IT)', sym: '091160.KS', label: 'KODEX 반도체' },
+    { sector: '커뮤니케이션 서비스', sym: '266360.KS', label: 'KODEX 미디어&엔터' },
+    { sector: '자유소비재', sym: '091180.KS', label: 'KODEX 자동차' },
+    { sector: '필수소비재', sym: '266410.KS', label: 'KODEX 필수소비재' },
+    { sector: '헬스케어', sym: '244580.KS', label: 'KODEX 바이오' },
+    { sector: '금융', sym: '091170.KS', label: 'KODEX 은행' },
+    { sector: '산업재', sym: '117700.KS', label: 'KODEX 건설' },
+    { sector: '소재', sym: '117680.KS', label: 'KODEX 철강' },
+    { sector: '에너지', sym: '117460.KS', label: 'KODEX 에너지화학' },
+    { sector: '부동산', sym: '329200.KS', label: 'TIGER 리츠부동산' }
+  ];
+
+  var usAll = fetchEtfMetricsBatch_(usSpecs);
+  var krAll = fetchEtfMetricsBatch_(krSpecs);
+  var attachRel = function (rows) {
+    var bench = rows[0] || {};
+    return rows.slice(1).map(function (r) {
+      r.rel1d = (r.chg1d !== null && bench.chg1d !== null && bench.chg1d !== undefined)
+        ? Math.round((r.chg1d - bench.chg1d) * 10) / 10 : null;
+      r.rel5d = (r.chg5d !== null && bench.chg5d !== null && bench.chg5d !== undefined)
+        ? Math.round((r.chg5d - bench.chg5d) * 10) / 10 : null;
+      return r;
+    }).sort(function (a, b) { return (b.chg1d !== null ? b.chg1d : -999) - (a.chg1d !== null ? a.chg1d : -999); });
+  };
+
+  var out = {
+    ok: true,
+    updatedAt: nowLocal_('KR', 'HH:mm'),
+    benchUS: usAll[0] || {},
+    benchKR: krAll[0] || {},
+    us: attachRel(usAll),
+    kr: attachRel(krAll)
+  };
+  try { CacheService.getScriptCache().put(cacheKey, JSON.stringify(out), 900); } catch (e) {}
+  return out;
+}
+
+/** 1클릭 AI 시장·섹터 자금 흐름 중립 브리핑 */
+function getMarketBriefingAI() {
+  var flow = getSectorFlow();
+  var mkt = safeTable_('dash_quotes').filter(function (r) { return String(r.key || '').indexOf('MKT:') === 0; });
+  var mktTxt = mkt.map(function (r) {
+    var p = r.key === 'MKT:TNX' && numOrNull_(r.price) !== null ? (numOrNull_(r.price) / 10).toFixed(2) + '%' : String(r.price || '');
+    return r.name + ': ' + p + ' (' + (r.changepct || 0) + '%)';
+  }).join(', ');
+  var fmtFlow = function (arr) {
+    return (arr || []).filter(function (x) { return x.ok; }).map(function (x) {
+      return x.sector + '(' + x.label + '): 1일 ' + (x.chg1d > 0 ? '+' : '') + x.chg1d + '%, 5일 ' + (x.chg5d > 0 ? '+' : '') + x.chg5d + '%, 거래량 ' + (x.volRatio || 'N/A') + '배';
+    }).join(' | ');
+  };
+  var prompt = [
+    '아래 거시 지표와 한·미 섹터 ETF 흐름(등락률·5일 추세·평균 대비 거래량 배수)을 보고, 현재 시장에서 자금이 유입/이탈하는 섹터 특징을 한국어 3~4줄 불릿(- )으로 객관적·중립적으로 요약해라.',
+    '원칙: 매수·매도 추천, 목표 주가, 수익률 예측은 절대 금지한다.',
+    '[거시 지표] ' + (mktTxt || '없음'),
+    '[미국 GICS 섹터 ETF] ' + (fmtFlow(flow.us) || '없음'),
+    '[한국 섹터 ETF] ' + (fmtFlow(flow.kr) || '없음')
+  ].join('\n\n');
+  var res = callGeminiJson_(prompt, false, { deep: false, useSearch: false });
+  return { ok: res.ok, summary: res.ok ? res.text : res.message };
 }

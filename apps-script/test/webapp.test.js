@@ -12,6 +12,7 @@ class Sheet {
   getLastRow() { for (let i = this.data.length - 1; i >= 0; i--) if (this.data[i].some(v => v !== '')) return i + 1; return 0; }
   getLastColumn() { return Math.max(1, ...this.data.map(r => r.length)); }
   getMaxRows() { return this.maxRows; }
+  insertRowsBefore(r, n) { this.ensure(r, 1); const w = this.getLastColumn(); this.data.splice(r - 1, 0, ...Array.from({ length: n }, () => Array(w).fill(''))); }
   setFrozenRows() {} setName(n) { this.name = n; }
 }
 class Range {
@@ -20,6 +21,8 @@ class Range {
   setValue(x) { return this.setValues([[x]]); }
   getValue() { return this.getValues()[0][0]; }
   getValues() { this.sh.ensure(this.r + this.nr - 1, this.c + this.nc - 1); return Array.from({ length: this.nr }, (_, i) => Array.from({ length: this.nc }, (_, j) => this.sh.data[this.r - 1 + i][this.c - 1 + j])); }
+  getFormulas() { return this.getValues().map(r => r.map(x => (typeof x === 'string' && x.charAt(0) === '=') ? x : '')); }
+  setFormulas(v) { return this.setValues(v); }
   clearContent() { return this; } setFontWeight() { return this; } setNumberFormat() { return this; } setDataValidation() { return this; } setNote() { return this; }
 }
 class SS {
@@ -927,6 +930,119 @@ t('v0.8.9c G8: callGeminiJson_ 전송 payload에 보유 수량·평단가·현�
     if (origUrl === undefined) delete props.SHEET_URL; else props.SHEET_URL = origUrl;
     delete cacheStore['comm_v1_KR_005930'];
   }
+});
+
+
+// ===== v0.8.9d 보유 종목 추가 · 매수일 · 매도 마감 기록 · 현재가 줄 자동 확장 =====
+t('v0.8.9d 보유 추가: 검증(손절가 필수·미래 매수일·미국 거래소)', () => {
+  const base = "{market:'KR', code:'35420', name:'네이버', exchange:'KRX', buyDate:'2026-11-20', qty:3, buyPrice:200000, stopPrice:180000, stopMethod:'추세형', buyReason:'검색 광고'}";
+  let r = vm.runInContext("addHoldingRow(Object.assign(" + base + ", {stopPrice:''}))", ctx);
+  assert.strictEqual(r.ok, false); assert.ok(/손절가/.test(r.message));
+  r = vm.runInContext("addHoldingRow(Object.assign(" + base + ", {buyDate:'2099-01-01'}))", ctx);
+  assert.strictEqual(r.ok, false); assert.ok(/매수일/.test(r.message));
+  r = vm.runInContext("addHoldingRow(Object.assign(" + base + ", {buyDate:'2026-02-30'}))", ctx);
+  assert.strictEqual(r.ok, false, '없는 날짜 거부');
+  r = vm.runInContext("addHoldingRow({market:'US', code:'msft', name:'마이크로소프트', exchange:'', buyDate:'2026-11-20', qty:1, buyPrice:400, stopPrice:350, stopMethod:'가치형'})", ctx);
+  assert.strictEqual(r.ok, false); assert.ok(/거래소/.test(r.message));
+  r = vm.runInContext("addHoldingRow(Object.assign(" + base + ", {stopMethod:''}))", ctx);
+  assert.strictEqual(r.ok, false); assert.ok(/유형/.test(r.message));
+});
+
+t('v0.8.9d 보유 추가: 머리글 순서로 한 줄 쓰기·코드 앞자리 0 보존·buy_date 화면 전달', () => {
+  const hs = main.getSheetByName('holdings');
+  const before = hs.getLastRow();
+  const r = vm.runInContext("addHoldingRow({market:'KR', code:'35420', name:'네이버', exchange:'KRX', buyDate:'2026-11-20', qty:3, buyPrice:200000, stopPrice:180000, stopMethod:'추세형', buyReason:'검색 광고'})", ctx);
+  assert.strictEqual(r.ok, true, JSON.stringify(r));
+  assert.strictEqual(hs.getLastRow(), before + 1);
+  const head = hs.data[0];
+  const row = hs.data[before];
+  const v = (h) => row[head.indexOf(h)];
+  assert.strictEqual(v('code'), '035420');
+  assert.strictEqual(v('buy_date'), '2026-11-20');
+  assert.strictEqual(v('stop_price'), 180000);
+  assert.strictEqual(v('status'), 'open');
+  assert.strictEqual(v('note'), '', '손절 자동 기록 칸은 비움');
+  assert.strictEqual(v('buy_reason'), '검색 광고');
+  const d = vm.runInContext('getFastData()', ctx);
+  const nv = d.holdings.find((h) => h.key === 'KR:035420');
+  assert.ok(nv, '새 보유가 화면 자료에 나옴');
+  assert.strictEqual(nv.buy_date, '2026-11-20');
+});
+
+t('v0.8.9d 추가 매수 합치기: 수량 합산·평단 가중평균·손절가 그대로', () => {
+  const hs = main.getSheetByName('holdings');
+  const head = hs.data[0];
+  const rowOf = () => hs.data.find((x) => x[head.indexOf('code')] === '035420' && x[head.indexOf('status')] === 'open');
+  let r = vm.runInContext("addHoldingRow({market:'KR', code:'035420', name:'네이버', exchange:'KRX', buyDate:'2026-11-25', qty:1, buyPrice:240000, stopPrice:1, stopMethod:'추세형'})", ctx);
+  assert.strictEqual(r.ok, false); assert.strictEqual(r.exists, true, 'merge 없이는 합치지 않음');
+  r = vm.runInContext("addHoldingRow({market:'KR', code:'035420', name:'네이버', exchange:'KRX', buyDate:'2026-11-25', qty:1, buyPrice:240000, stopPrice:1, stopMethod:'추세형', merge:true})", ctx);
+  assert.strictEqual(r.merged, true);
+  const row = rowOf();
+  assert.strictEqual(row[head.indexOf('qty')], 4);
+  assert.strictEqual(row[head.indexOf('buy_price')], 210000, '(3×200000+1×240000)/4');
+  assert.strictEqual(row[head.indexOf('stop_price')], 180000, '손절가 보호');
+  assert.strictEqual(row[head.indexOf('buy_date')], '2026-11-20', '매수일 그대로');
+});
+
+t('v0.8.9d 매수일 수정·잘못된 날짜 거부', () => {
+  let r = vm.runInContext("updateHoldingRow('KR', '005930', 15, 76000, '추세형', '추세 전환', '2026-10-15')", ctx);
+  assert.strictEqual(r.ok, true);
+  const d = vm.runInContext('getFastData()', ctx);
+  assert.strictEqual(d.holdings.find((h) => h.key === 'KR:005930').buy_date, '2026-10-15');
+  assert.strictEqual(d.holdings.find((h) => h.key === 'KR:005930').stop_price, 68000, '손절가 보호');
+  r = vm.runInContext("updateHoldingRow('KR', '005930', 15, 76000, '추세형', '추세 전환', '2099-12-31')", ctx);
+  assert.strictEqual(r.ok, false);
+});
+
+t('v0.8.9d 매도 마감: sell_date·sell_price 기록(exit_date 버그 수정)', () => {
+  const hs = main.getSheetByName('holdings');
+  const head = hs.data[0];
+  let r = vm.runInContext("closeHoldingRow('KR', '035420', '2026-11-30', -5)", ctx);
+  assert.strictEqual(r.ok, false, '음수 매도가 거부');
+  r = vm.runInContext("closeHoldingRow('KR', '035420', '2026-11-30', 230000)", ctx);
+  assert.strictEqual(r.ok, true);
+  const row = hs.data.find((x) => x[head.indexOf('code')] === '035420');
+  assert.strictEqual(row[head.indexOf('status')], 'closed');
+  assert.strictEqual(row[head.indexOf('sell_date')], '2026-11-30');
+  assert.strictEqual(row[head.indexOf('sell_price')], 230000);
+  const g = hs.data.find((x) => x[head.indexOf('code')] === 'GOOG');
+  assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(String(g[head.indexOf('sell_date')])), '매도일 비우면 오늘');
+});
+
+t('v0.8.9d 현재가 줄(dash_quotes): 보유 행이 늘면 MKT 줄 앞에 끼워 넣고 매도 마감 줄은 비움', () => {
+  const dq = main.getSheetByName('dash_quotes');
+  const saved = dq.data.map((r) => r.slice());
+  const hdr = ['key', 'name', 'price', 'high52', 'low52', 'changepct', 'closeyest', 'tradetime', 'symbol'];
+  const mirror = (r) => ['=IF(holdings!C' + r + '="","",holdings!A' + r + ')', '', '', '', '', '', '', '', ''];
+  dq.data = [hdr, mirror(2), mirror(3), ['MKT:KOSPI', '코스피', '=GOOGLEFINANCE(I4,"price")', '', '', '', '', '', 'KRX:KOSPI']];
+  const hs = main.getSheetByName('holdings');
+  const last = hs.getLastRow();
+  const res = vm.runInContext('ensureDashQuoteRows_(' + last + ')', ctx);
+  assert.strictEqual(res.ok, true, JSON.stringify(res));
+  const mk = dq.data.findIndex((r) => r[0] === 'MKT:KOSPI') + 1;
+  assert.strictEqual(mk, last + 6, 'MKT 줄이 보유 마지막 줄+5 다음으로 밀림');
+  assert.strictEqual(dq.data[mk - 1][8], 'KRX:KOSPI', 'MKT 줄 보존');
+  assert.ok(/holdings!J2="closed"/.test(dq.data[1][0]), '매도 마감 줄은 키를 비움');
+  assert.ok(/GOOGLEFINANCE\(I5,"price"\)/.test(dq.data[4][2]));
+  assert.ok(/holdings!B5&":"/.test(dq.data[4][8]), '거래소 칸 연결');
+  dq.data = [['key'], ['A']];
+  assert.strictEqual(vm.runInContext('ensureDashQuoteRows_(3)', ctx).ok, false, '모르는 구조면 쓰지 않음');
+  assert.strictEqual(dq.data.length, 2);
+  dq.data = saved;
+});
+
+t('v0.8.9d 화면: 보유 추가 버튼·매수일 칸·매도 마감 창·금액 숨김 때 추가 잠금', () => {
+  const html = fs.readFileSync(__dirname + '/../src/Dashboard.html', 'utf8');
+  assert.ok(/\.addHoldingRow\(payload\)/.test(html));
+  assert.ok(/\.lookupHoldingCandidate\(mkt, code\)/.test(html));
+  assert.ok(/\.closeHoldingRow\(h\.market, h\.code, sellDate, sellPrice\)/.test(html));
+  assert.ok(/id="hd-' \+ i/.test(html) && /id="md-' \+ i/.test(html), '매수일 입력 칸(PC·모바일)');
+  assert.ok(/addBtn\.disabled = state\.hideAmt/.test(html), '금액 숨김이면 추가 버튼 잠금');
+  assert.ok(/id="detail-hold-btn"/.test(html), '종목 상세의 보유 추가 버튼');
+  assert.ok(!/confirm\(h\.name \+ ' \(' \+ h\.code/.test(html), '옛 삭제 확인창 제거');
+  const lk = vm.runInContext("lookupHoldingCandidate('KR', '5930')", ctx);
+  assert.strictEqual(lk.ok, true); assert.strictEqual(lk.code, '005930'); assert.strictEqual(lk.alreadyOpen, true);
+  assert.ok(!('qty' in lk) && !('buy_price' in lk), '조회 결과에 금액 없음');
 });
 
 console.log('webapp ' + pass + ' passed, ' + fail + ' failed');

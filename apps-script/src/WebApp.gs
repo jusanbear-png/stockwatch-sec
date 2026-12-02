@@ -447,6 +447,7 @@ function getFastData() {
       key: k, market: m, exchange: String(r.exchange || ''), code: c, name: String(r.name || ''),
       major: majorMap[k] || (m === 'KR' ? gicsSectorKR_('', c, r.name) : gicsSectorUS_('', c, r.name)),
       method: String(r.stop_method || '가치형'),
+      buy_date: /^\d{4}-\d{2}-\d{2}$/.test(fmtDate_(r.buy_date)) ? fmtDate_(r.buy_date) : '',
       qty: qty, buy_price: buyPrice, price: curPrice, tradetime: q.tradetime || '',
       stop_price: stopPrice,
       gap_pct: (gapPct !== null && isFinite(gapPct)) ? Math.round(gapPct * 10) / 10 : null,
@@ -568,76 +569,266 @@ function saveCashAndGuards(payload) {
   return { ok: true, savedAt: nowLocal_('KR', 'HH:mm:ss') };
 }
 
-/**
- * 보유 종목의 수량(qty)·평단가(buy_price)·손절유형(stop_method)·매수이유(buy_reason)만 수정.
- * 손절가(stop_price)와 손절 자동 기록(note)은 실수 방지를 위해 절대 수정하지 않음.
- */
-function updateHoldingRow(market, code, qty, buyPrice, stopMethod, buyReason) {
-  var m = String(market || '').toUpperCase();
-  var c = Lib.normCode(m, code);
-  var sh = ss_().getSheetByName('holdings');
-  if (!sh || sh.getLastRow() < 2) return { ok: false, message: 'holdings 시트가 없습니다.' };
+/** v0.8.9d: 보유 종목 칸 위치는 머리글 이름으로 찾는다(빈 칸은 APP 기본 순서로 보충). */
+function holdingsHeadMap_(sh) {
   var head = APP.SHEETS.holdings;
-  var lastCol = sh.getLastColumn ? sh.getLastColumn() : head.length;
-  var curHead = sh.getRange(1, 1, 1, Math.max(lastCol, head.length)).getValues()[0].map(String);
-  var jReason = curHead.indexOf('buy_reason') + 1;
-  if (jReason <= 0) {
-    jReason = head.indexOf('buy_reason') + 1;
-    sh.getRange(1, jReason).setValue('buy_reason').setFontWeight('bold');
-  }
-  var vals = sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(head.length, jReason)).getValues();
-  var jQty = head.indexOf('qty') + 1;
-  var jBuy = head.indexOf('buy_price') + 1;
-  var jMethod = head.indexOf('stop_method') + 1;
-  var jSt = head.indexOf('status');
+  var lastCol = Math.max(sh.getLastColumn ? sh.getLastColumn() : head.length, head.length);
+  var cur = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h || '').trim(); });
+  var map = {};
+  head.forEach(function (h, i) {
+    var j = cur.indexOf(h);
+    if (j < 0 && !cur[i]) { sh.getRange(1, i + 1).setValue(h).setFontWeight('bold'); j = i; cur[i] = h; }
+    map[h] = j >= 0 ? j + 1 : 0;
+  });
+  map._width = Math.max(lastCol, head.length);
+  return map;
+}
+
+/** v0.8.9d: 열린(open) 보유 행 번호를 찾는다. 없으면 0. */
+function findOpenHoldingRow_(sh, hm, m, c) {
+  var last = sh.getLastRow();
+  if (last < 2) return 0;
+  var vals = sh.getRange(2, 1, last - 1, hm._width).getValues();
   for (var i = 0; i < vals.length; i++) {
-    var rm = String(vals[i][0] || '').toUpperCase();
-    var rc = Lib.normCode(rm, vals[i][2]);
-    var st = String(vals[i][jSt] || 'open').toLowerCase();
-    if (rm === m && rc === c && st === 'open') {
-      var rowIdx = i + 2;
-      if (qty !== undefined && qty !== '' && isFinite(Number(qty)) && Number(qty) >= 0) {
-        sh.getRange(rowIdx, jQty).setValue(Number(qty));
-      }
-      if (buyPrice !== undefined && buyPrice !== '' && isFinite(Number(buyPrice)) && Number(buyPrice) >= 0) {
-        sh.getRange(rowIdx, jBuy).setValue(Number(buyPrice));
-      }
-      if (stopMethod === '가치형' || stopMethod === '추세형') {
-        sh.getRange(rowIdx, jMethod).setValue(stopMethod);
-      }
-      if (buyReason !== undefined) {
-        sh.getRange(rowIdx, jReason).setValue(String(buyReason).slice(0, 200));
-      }
-      return { ok: true, savedAt: nowLocal_('KR', 'HH:mm:ss') };
-    }
+    var rm = String(vals[i][hm.market - 1] || '').toUpperCase();
+    var rc = Lib.normCode(rm, vals[i][hm.code - 1]);
+    var st = String(vals[i][hm.status - 1] || 'open').toLowerCase();
+    if (rm === m && rc === c && st === 'open') return i + 2;
   }
-  return { ok: false, message: '보유 중인 종목을 찾지 못했습니다.' };
+  return 0;
+}
+
+/** v0.8.9d: 날짜 문자열 검사(yyyy-MM-dd, 실제 있는 날짜, 오늘 이후 금지). 통과하면 문자열, 아니면 null. */
+function validYmd_(v, todayYmd) {
+  var s = String(v || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  var d = new Date(s + 'T00:00:00Z');
+  if (isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s) return null;
+  if (todayYmd && s > todayYmd) return null;
+  return s;
+}
+
+function clearSplit3Cache_(m, c) {
+  try { CacheService.getScriptCache().remove('split3_v1_' + m + '_' + c); } catch (e) {}
 }
 
 /**
- * v0.8.6: 보유 종목 삭제(매도 마감: status='closed' + exit_date 기록으로 이력 보존)
+ * 보유 종목의 수량(qty)·평단가(buy_price)·손절유형(stop_method)·매수이유(buy_reason)·매수일(buy_date)만 수정.
+ * 손절가(stop_price)와 손절 자동 기록(note)은 실수 방지를 위해 절대 수정하지 않음.
+ * v0.8.9d: 매수일 추가, 칸 위치를 머리글 이름으로 찾음, 잠금 사용.
  */
-function closeHoldingRow(market, code) {
+function updateHoldingRow(market, code, qty, buyPrice, stopMethod, buyReason, buyDate) {
   var m = String(market || '').toUpperCase();
   var c = Lib.normCode(m, code);
   var sh = ss_().getSheetByName('holdings');
   if (!sh || sh.getLastRow() < 2) return { ok: false, message: 'holdings 시트가 없습니다.' };
-  var head = APP.SHEETS.holdings;
-  var vals = sh.getRange(2, 1, sh.getLastRow() - 1, head.length).getValues();
-  var jSt = head.indexOf('status');
-  var jExit = head.indexOf('exit_date');
-  for (var i = 0; i < vals.length; i++) {
-    var rm = String(vals[i][0] || '').toUpperCase();
-    var rc = Lib.normCode(rm, vals[i][2]);
-    var st = String(vals[i][jSt] || 'open').toLowerCase();
-    if (rm === m && rc === c && st === 'open') {
-      var rowIdx = i + 2;
-      sh.getRange(rowIdx, jSt + 1).setValue('closed');
-      if (jExit >= 0) sh.getRange(rowIdx, jExit + 1).setValue(nowLocal_('KR', 'yyyy-MM-dd'));
-      return { ok: true, closedAt: nowLocal_('KR', 'HH:mm:ss') };
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { ok: false, message: '다른 작업이 진행 중이에요. 잠시 뒤 다시 눌러 주세요.' };
+  try {
+    var hm = holdingsHeadMap_(sh);
+    var rowIdx = findOpenHoldingRow_(sh, hm, m, c);
+    if (!rowIdx) return { ok: false, message: '보유 중인 종목을 찾지 못했습니다.' };
+    var today = nowLocal_('KR', 'yyyy-MM-dd');
+    if (buyDate !== undefined && buyDate !== null && String(buyDate).trim() !== '') {
+      var bd = validYmd_(buyDate, today);
+      if (!bd) return { ok: false, message: '매수일은 오늘 이전 날짜(예: 2026-11-03)로 넣어 주세요.' };
+      sh.getRange(rowIdx, hm.buy_date).setValue(bd);
     }
+    if (qty !== undefined && qty !== '' && isFinite(Number(qty)) && Number(qty) >= 0) {
+      sh.getRange(rowIdx, hm.qty).setValue(Number(qty));
+    }
+    if (buyPrice !== undefined && buyPrice !== '' && isFinite(Number(buyPrice)) && Number(buyPrice) >= 0) {
+      sh.getRange(rowIdx, hm.buy_price).setValue(Number(buyPrice));
+    }
+    if (stopMethod === '가치형' || stopMethod === '추세형') {
+      sh.getRange(rowIdx, hm.stop_method).setValue(stopMethod);
+    }
+    if (buyReason !== undefined && hm.buy_reason) {
+      sh.getRange(rowIdx, hm.buy_reason).setValue(String(buyReason).slice(0, 200));
+    }
+    clearSplit3Cache_(m, c);
+    return { ok: true, savedAt: nowLocal_('KR', 'HH:mm:ss') };
+  } finally {
+    lock.releaseLock();
   }
-  return { ok: false, message: '보유 중인 종목을 찾지 못했습니다.' };
+}
+
+/**
+ * v0.8.9d: 보유 종목 매도 마감. status='closed', 매도일(sell_date)·매도가(sell_price, 선택)를 기록하고 행은 이력으로 남긴다.
+ * (v0.8.6~0.8.9c은 없는 'exit_date' 칸을 찾느라 매도일이 기록되지 않던 문제 수정)
+ */
+function closeHoldingRow(market, code, sellDate, sellPrice) {
+  var m = String(market || '').toUpperCase();
+  var c = Lib.normCode(m, code);
+  var sh = ss_().getSheetByName('holdings');
+  if (!sh || sh.getLastRow() < 2) return { ok: false, message: 'holdings 시트가 없습니다.' };
+  var today = nowLocal_('KR', 'yyyy-MM-dd');
+  var sd = (sellDate === undefined || sellDate === null || String(sellDate).trim() === '') ? today : validYmd_(sellDate, today);
+  if (!sd) return { ok: false, message: '매도일은 오늘 이전 날짜로 넣어 주세요.' };
+  var sp = null;
+  if (sellPrice !== undefined && sellPrice !== null && String(sellPrice).trim() !== '') {
+    sp = Number(sellPrice);
+    if (!isFinite(sp) || sp <= 0) return { ok: false, message: '매도가는 0보다 큰 숫자로 넣거나 비워 두세요.' };
+  }
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { ok: false, message: '다른 작업이 진행 중이에요. 잠시 뒤 다시 눌러 주세요.' };
+  try {
+    var hm = holdingsHeadMap_(sh);
+    var rowIdx = findOpenHoldingRow_(sh, hm, m, c);
+    if (!rowIdx) return { ok: false, message: '보유 중인 종목을 찾지 못했습니다.' };
+    sh.getRange(rowIdx, hm.status).setValue('closed');
+    if (hm.sell_date) sh.getRange(rowIdx, hm.sell_date).setValue(sd);
+    if (hm.sell_price && sp !== null) sh.getRange(rowIdx, hm.sell_price).setValue(sp);
+    clearSplit3Cache_(m, c);
+    return { ok: true, closedAt: nowLocal_('KR', 'HH:mm:ss'), sellDate: sd };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * v0.8.9d: 보유 추가 화면용 조회(읽기 전용). 이름·거래소·이미 보유 여부·ATR(참고 손절가 계산용)을 돌려준다.
+ * 금액(수량·평단가)은 돌려주지 않는다.
+ */
+function lookupHoldingCandidate(market, code) {
+  var m = String(market || 'KR').toUpperCase();
+  var c = Lib.normCode(m, code);
+  if (!c || (m !== 'KR' && m !== 'US')) return { ok: false, message: '시장과 종목 코드를 확인해 주세요.' };
+  if (m === 'KR' && !/^\d{6}$/.test(c)) return { ok: false, message: '한국 종목 코드는 숫자 6자리예요(예: 005930).' };
+  var name = '', exchange = '', found = false;
+  if (m === 'KR') {
+    safeTable_('universe').forEach(function (u) {
+      if (found || Lib.normCode('KR', u.code) !== c) return;
+      found = true; name = String(u.name || '');
+      exchange = /KOSDAQ/i.test(String(u.mkt || '')) ? 'KOSDAQ' : 'KRX';
+    });
+    if (!exchange) exchange = 'KRX';
+  } else {
+    safeTable_('scores_us').forEach(function (r) {
+      if (!name && Lib.normCode('US', r.code) === c) name = String(r.name || '');
+    });
+    exchange = lookupUsExchange_(c);
+    found = !!(name || exchange);
+  }
+  var sh = ss_().getSheetByName('holdings');
+  var already = false;
+  if (sh && sh.getLastRow() >= 2) already = !!findOpenHoldingRow_(sh, holdingsHeadMap_(sh), m, c);
+  var atrN = numOrNull_(getSetting_('ATR_N', 22)) || 22;
+  var atrMult = numOrNull_(getSetting_('ATR_MULT', 3)) || 3;
+  var atr = null;
+  try { atr = computeHoldingAtrMap_([m + ':' + c], atrN)[m + ':' + c] || null; } catch (e) { atr = null; }
+  return { ok: true, market: m, code: c, name: name, exchange: exchange, found: found, alreadyOpen: already, atr: atr, atrN: atrN, atrMult: atrMult };
+}
+
+/**
+ * v0.8.9d: 보유 종목 추가(매수 기록). 손절가는 처음 한 번 여기서만 넣는다(이후 수정 화면에서는 보호).
+ * 같은 종목이 이미 보유 중이면 merge=true일 때만 추가 매수로 합친다
+ * (수량 합산·평단가 가중평균, 매수일·손절가·손절 기록은 그대로).
+ * p: {market, code, name, exchange, buyDate, buyPrice, qty, stopPrice, stopMethod, buyReason, merge}
+ */
+function addHoldingRow(p) {
+  p = p || {};
+  var m = String(p.market || '').toUpperCase();
+  if (m !== 'KR' && m !== 'US') return { ok: false, message: '시장(한국/미국)을 골라 주세요.' };
+  var c = Lib.normCode(m, p.code);
+  if (!c) return { ok: false, message: '종목 코드를 넣어 주세요.' };
+  if (m === 'KR' && !/^\d{6}$/.test(c)) return { ok: false, message: '한국 종목 코드는 숫자 6자리예요(예: 005930).' };
+  var today = nowLocal_('KR', 'yyyy-MM-dd');
+  var bd = validYmd_(p.buyDate, today);
+  if (!bd) return { ok: false, message: '매수일은 오늘 이전 날짜(예: 2026-11-03)로 넣어 주세요.' };
+  var qty = Number(p.qty), bp = Number(p.buyPrice);
+  if (!isFinite(qty) || qty <= 0) return { ok: false, message: '수량은 0보다 큰 숫자로 넣어 주세요.' };
+  if (!isFinite(bp) || bp <= 0) return { ok: false, message: '평단가(매수가)는 0보다 큰 숫자로 넣어 주세요.' };
+  var method = (p.stopMethod === '가치형' || p.stopMethod === '추세형') ? p.stopMethod : '';
+  if (!method) return { ok: false, message: '손절 유형(가치형/추세형)을 골라 주세요.' };
+  var ex = String(p.exchange || '').trim().toUpperCase();
+  if (m === 'KR' && ex !== 'KOSDAQ') ex = 'KRX';
+  if (m === 'US' && !/^(NASDAQ|NYSE|NYSEARCA|NYSEAMERICAN|BATS)$/.test(ex)) return { ok: false, message: '미국 종목은 거래소(NASDAQ/NYSE 등)를 골라 주세요. 현재가를 불러오는 데 필요해요.' };
+
+  var sh = ensureSheetLocal_('holdings');
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { ok: false, message: '다른 작업이 진행 중이에요. 잠시 뒤 다시 눌러 주세요.' };
+  try {
+    var hm = holdingsHeadMap_(sh);
+    var exist = findOpenHoldingRow_(sh, hm, m, c);
+    if (exist) {
+      if (p.merge !== true) return { ok: false, exists: true, message: '이미 보유 중인 종목이에요.' };
+      var oldQty = Number(sh.getRange(exist, hm.qty).getValue()) || 0;
+      var oldBp = Number(sh.getRange(exist, hm.buy_price).getValue()) || 0;
+      var newQty = oldQty + qty;
+      var avg = (oldQty * oldBp + qty * bp) / newQty;
+      avg = m === 'KR' ? Math.round(avg) : Math.round(avg * 100) / 100;
+      sh.getRange(exist, hm.qty).setValue(newQty);
+      sh.getRange(exist, hm.buy_price).setValue(avg);
+      clearSplit3Cache_(m, c);
+      return { ok: true, merged: true, savedAt: nowLocal_('KR', 'HH:mm:ss') };
+    }
+    var stop = Number(p.stopPrice);
+    if (!isFinite(stop) || stop <= 0) return { ok: false, message: '처음 손절가를 넣어 주세요. 비워 두면 매일 "손절가 누락" 알림이 가요.' };
+    var rec = {
+      market: m, exchange: ex, code: c, name: String(p.name || c).slice(0, 60),
+      buy_date: bd, buy_price: bp, qty: qty, stop_price: stop, stop_method: method,
+      status: 'open', sell_date: '', sell_price: '', note: '', buy_reason: String(p.buyReason || '').slice(0, 200)
+    };
+    var row = [];
+    for (var j = 0; j < hm._width; j++) row.push('');
+    APP.SHEETS.holdings.forEach(function (h) { if (hm[h]) row[hm[h] - 1] = rec[h]; });
+    var nextRow = Math.max(2, sh.getLastRow() + 1);
+    sh.getRange(nextRow, hm.code).setNumberFormat('@');
+    sh.getRange(nextRow, 1, 1, hm._width).setValues([row]);
+    var dq = ensureDashQuoteRows_(nextRow);
+    clearSplit3Cache_(m, c);
+    return { ok: true, added: true, row: nextRow, quoteRowsOk: dq.ok, quoteMsg: dq.message || '', savedAt: nowLocal_('KR', 'HH:mm:ss') };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** dash_quotes 한 줄(보유 행 r과 같은 줄)의 수식. 매도 마감(closed) 행은 비워 GOOGLEFINANCE 호출을 줄인다. */
+function dashQuoteFormulas_(r, hm) {
+  var L = function (h) { var n = hm[h], s = ''; while (n > 0) { var k = (n - 1) % 26; s = String.fromCharCode(65 + k) + s; n = Math.floor((n - 1) / 26); } return 'holdings!' + s + r; };
+  var gf = function (attr) { return '=IF(A' + r + '="","",IFERROR(GOOGLEFINANCE(I' + r + ',"' + attr + '"),""))'; };
+  return [
+    '=IF(OR(' + L('code') + '="",' + L('status') + '="closed"),"",' + L('market') + '&":"&IF(' + L('market') + '="KR",TEXT(' + L('code') + ',"000000"),UPPER(' + L('code') + ')))',
+    '=IF(A' + r + '="","",' + L('name') + ')',
+    gf('price'), gf('high52'), gf('low52'), gf('changepct'), gf('closeyest'),
+    '=IF(A' + r + '="","",IFERROR(TEXT(GOOGLEFINANCE(I' + r + ',"tradetime"),"yyyy-mm-dd hh:mm"),""))',
+    '=IF(A' + r + '="","",' + L('exchange') + '&":"&MID(A' + r + ',4,20))'
+  ];
+}
+
+/**
+ * v0.8.9d: dash_quotes는 holdings와 같은 줄 번호로 짝지어진 수식 줄(2~19행, 18칸)이라 보유 행이 늘면 현재가가 비었다.
+ * 보유 마지막 줄 + 여유 5줄까지 수식 줄이 있도록 시장 지수(MKT:) 줄 앞에 줄을 끼워 넣고, 수식 줄 전체를 같은 식으로 다시 쓴다.
+ * 시장 지수 줄(MKT:)은 건드리지 않는다. 구조를 못 알아보면 쓰지 않고 이유만 돌려준다.
+ */
+function ensureDashQuoteRows_(holdLastRow) {
+  var dq = ss_().getSheetByName('dash_quotes');
+  var hs = ss_().getSheetByName('holdings');
+  if (!dq || !hs) return { ok: false, message: 'dash_quotes 탭이 없어요.' };
+  var last = dq.getLastRow();
+  if (last < 2) return { ok: false, message: 'dash_quotes 구조를 알아보지 못했어요.' };
+  var colA = dq.getRange(1, 1, last, 1);
+  var f = colA.getFormulas(), v = colA.getValues();
+  var mirrorEnd = 1, firstMkt = 0;
+  for (var i = 1; i < last; i++) {
+    var fx = String(f[i][0] || ''), vx = String(v[i][0] || '');
+    if (!firstMkt && /^MKT:/.test(vx) && !fx) { firstMkt = i + 1; break; }
+    if (/holdings!/i.test(fx)) mirrorEnd = i + 1;
+  }
+  if (mirrorEnd < 2 || !firstMkt) return { ok: false, message: 'dash_quotes 구조를 알아보지 못했어요.' };
+  var hm = holdingsHeadMap_(hs);
+  var need = Math.max(holdLastRow || hs.getLastRow(), hs.getLastRow()) + 5;
+  if (need > mirrorEnd) {
+    var add = need - mirrorEnd;
+    var gap = firstMkt - mirrorEnd - 1;   // 수식 줄과 MKT 줄 사이 빈 줄
+    if (add > gap) dq.insertRowsBefore(firstMkt, add - gap);
+    mirrorEnd = need;
+  }
+  var rows = [];
+  for (var r = 2; r <= mirrorEnd; r++) rows.push(dashQuoteFormulas_(r, hm));
+  dq.getRange(2, 1, rows.length, 9).setFormulas(rows);
+  return { ok: true, rows: mirrorEnd - 1 };
 }
 
 /** v0.8.9: 미국 종목 거래소는 universe_us 탭에서 찾고, 없으면 비워 둔다(GOOGLEFINANCE가 티커만으로 찾음). NASDAQ 고정 금지. */

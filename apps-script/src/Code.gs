@@ -1,5 +1,5 @@
 /**
- * 종목 감시 프로그램 (v0.8.5) — 설계서 v1.3
+ * 종목 감시 프로그램 (v0.8.7) — 설계서 v1.3
  *
  * 1단계 범위
  *   - 시트 구조 만들기(setup), API 키 저장
@@ -38,7 +38,7 @@
 // ============================================================
 
 var APP = {
-  VERSION: '0.8.5',
+  VERSION: '0.8.7',
   TZ: { KR: 'Asia/Seoul', US: 'America/New_York' },
   SESSION: { KR: { open: '09:00', close: '15:30' }, US: { open: '09:30', close: '16:00' } },
   SHEETS: {
@@ -781,6 +781,7 @@ function onOpen() {
     .addItem('⑦ DART 인증키 저장', 'saveDartKey')
     .addItem('⑦-1 SEC 연락 이메일 저장(미국 점검용, 선택)', 'saveSecEmail')
     .addItem('⑦-2 Gemini API 키 저장(AI 정성·요약용, 선택)', 'saveGeminiKey')
+    .addItem('⑦-3 Gemini 연결 테스트', 'testGeminiKey')
     .addItem('⑧ 재무 연결 점검(T1 한국 · T2 미국)', 'checkFundConnections')
     .addItem('⑨ 한국 재무 수집·점수 시작', 'startFundKR')
     .addItem('⑩ 미국 점수 가져오기(GitHub)', 'importUSMenu')

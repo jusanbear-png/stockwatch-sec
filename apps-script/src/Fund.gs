@@ -1134,7 +1134,7 @@ function sendFundDoneMail_(st) {
   var to = getSetting_('ALERT_EMAIL', '') || Session.getEffectiveUser().getEmail();
   var top = readTable_('scores').filter(function (r) { return r.status === '순위'; }).slice(0, 10)
     .map(function (r, i) { return (i + 1) + '. ' + r.name + ' ' + r.total + '점 (판정 ' + r.judged + ')'; });
-  MailApp.sendEmail(to, '[종목감시] 한국 재무 수집·점수 완료 — 순위 ' + (st.eligible || 0) + '개',
+  MailApp.sendEmail(to, MAIL_TAG_.record + '한국 재무 수집·점수 완료 — 순위 ' + (st.eligible || 0) + '개',
     ['한국 1차 범위 재무 수집과 점수 계산이 끝났어요.', '',
       '기준: ' + st.annualYear + '년 사업보고서' + (st.qYear ? ' + ' + st.qYear + '년 ' + FUND.REPORT_NAMES[st.qcode] : '') + ', 시가총액 기준일 ' + st.asOf,
       '점수 ' + (st.scored || 0) + '개 중 순위 ' + (st.eligible || 0) + '개(나머지는 판정 부족·불가)', '실행 ' + st.runs + '회, DART 호출 약 ' + st.calls + '건', '',
@@ -1165,7 +1165,7 @@ function importUS_() {
   PropertiesService.getScriptProperties().setProperty('US_FRESHNESS', fresh);
   if (ageDays === null || ageDays > 10) {
     var to = getSetting_('ALERT_EMAIL', '') || Session.getEffectiveUser().getEmail();
-    MailApp.sendEmail(to, '[경고] 미국 점수 갱신이 멈췄을 수 있어요', fresh + '\nGitHub 저장소 ' + repo + '의 Actions 탭에서 최근 실행을 확인해 주세요.');
+    MailApp.sendEmail(to, MAIL_TAG_.check + '미국 점수 갱신이 멈췄을 수 있어요', fresh + '\nGitHub 저장소 ' + repo + '의 Actions 탭에서 최근 실행을 확인해 주세요.');
   }
   var out = [];
   [['us_scores.csv', 'scores_us'], ['us_universe.csv', 'universe_us']].forEach(function (p) {

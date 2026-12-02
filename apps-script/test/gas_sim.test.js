@@ -79,9 +79,11 @@ let ok = 0; const check = (c, m) => { assert.ok(c, m); ok++; };
 run('setup()');
 check(files.HIST && files.HIST.getSheetByName('prices_daily'), '이력 파일 생성');
 check(!main.getSheetByName('Sheet1'), '빈 기본 시트 삭제');
-check(tab('settings').length === 37, '기본 설정값 36개 + 머리글: ' + tab('settings').length);
+check(tab('settings').length === 38, '기본 설정값 37개(v0.8.9f ENTRY_ALERT_HELD) + 머리글: ' + tab('settings').length);
 run('setup()');   // 두 번 실행해도 설정이 중복되지 않아야 함
 check(tab('settings').filter(r => r[0] === 'COOLDOWN_DAYS').length === 1, 'setup 재실행 시 설정 중복 없음');
+// 아래 예전 흐름(보유+관심 종목의 진입 관측 메일)을 그대로 시험하려고 v0.8.9f 설정을 켠다. 기본값(FALSE)은 scenarios.test.js에서 시험.
+main.getSheetByName('settings').getRange(tab('settings').findIndex(r => r[0] === 'ENTRY_ALERT_HELD') + 1, 2).setValue('TRUE');
 
 // 2) 관심 종목(코드를 숫자로 잘못 입력) + 미국 보유 종목
 main.getSheetByName('watchlist').getRange(2, 1, 1, 11).setValues([['KR', 'KRX', 5930, '삼성전자', '2026-11-27', '테스트', 'active', '', '', 70000, 'test']]);
@@ -131,12 +133,12 @@ check(histRows().length === 301, '휴장일(시세 날짜 다름) 저장 안 함
 const krMail = mails.find(m => /삼성전자/.test(m.s) || /삼성전자/.test(m.b));
 check(krMail && /손절 조건 충족 · 가치형/.test(krMail.b), '가치형 손절 메일: ' + (krMail && krMail.s));
 check(/기준값 80000 KRW/.test(krMail.b) && /기대값 아님/.test(krMail.b), '가치 참고 줄');
-check(!/진입 조건 관측/.test(krMail.b), 'v0.7: 긴급 손절 메일에는 진입 관측을 섞지 않음');
-check(krMail.s.indexOf('[긴급 손절] [손절 조건 충족') === 0, 'v0.7: 제목 앞에 [긴급 손절]: ' + krMail.s);
+check(!/진입 조건 관측/.test(krMail.b), 'v0.7: 긴급 메일에는 진입 관측을 섞지 않음');
+check(krMail.s.indexOf('[긴급] 종목감시 · [손절 조건 충족') === 0, 'v0.8.9f: 제목 앞에 [긴급] 종목감시: ' + krMail.s);
 check(mails.some(m => m !== krMail && /진입 조건 관측/.test(m.s + m.b)), 'v0.7: 진입 관측은 일반 메일로 따로');
 const mailsAfterKR = mails.length;
 check(mailsAfterKR === 3, '메일 3통(긴급 1 + 일반 1 + v0.7.4 평일 시세 전부 예전 날짜 확인 1): ' + mails.length);
-check(mails.some(m => m.s.indexOf('[확인] KR') === 0), 'v0.7.4: 휴장일 목록에 없는 평일 시세 정지 → 확인 메일');
+check(mails.some(m => m.s.indexOf('[확인] 종목감시 · KR') === 0), 'v0.7.4: 휴장일 목록에 없는 평일 시세 정지 → 확인 메일');
 
 // 7) 미국 추세형: 뉴욕 월 16:40 판정 → 기술적 판단만
 NOW = Date.parse('2026-11-30T21:40:00Z');

@@ -100,6 +100,21 @@ const dash = require('fs').readFileSync(__dirname + '/../src/Dashboard.html', 'u
 check(/notScored: true/.test(dash) && /재무 점수 대상 아님/.test(dash), 'S12 점수 대상 아님 처리');
 check(!/const s = findScore\(state\.detailKey\) \|\| \(\(DATA\.scoresKR/.test(dash), 'S12 첫 줄 대체 제거');
 
+// S13 메일 등급: 보유+관심 종목은 기본으로 진입 관측 메일 없음, 손절 충족은 [긴급] 종목감시, 손절가 상향은 [기록] 종목감시
+{
+  const wl = main.getSheetByName('watchlist');
+  wl.getRange(2, 1, 1, 11).setValues([['KR', 'KRX', '005930', '삼성전자', '2026-11-01', '관심', 'active', '', '', '', '']]);
+  const ent = () => tab('alerts_log').filter(r => r[3] === 'ENTRY' && r[2] === '005930').length;
+  const e0 = ent();
+  setNow('2026-12-08T07:20:00Z'); gf('KRX:005930', 77000);
+  run('dailyKR()');
+  check(ent() === e0, 'S13 보유 중이면 진입 관측 알림 생략(ENTRY_ALERT_HELD 기본 FALSE)');
+  check(mails.filter(m => /^\[(긴급|확인|기록)\] 종목감시 · /.test(m.s)).length === mails.filter(m => /종목감시/.test(m.s)).length, 'S13 모든 제목이 등급+종목감시로 시작');
+  check(mails.some(m => m.s.indexOf('[긴급] 종목감시 · [손절 조건 충족') === 0), 'S13 손절 충족은 [긴급]');
+  check(!mails.some(m => /^\[긴급\]/.test(m.s) && /손절가 상향/.test(m.s)), 'S13 손절가 상향은 [긴급] 아님');
+  check(!mails.some(m => /\[긴급 손절\]/.test(m.s)), 'S13 옛 [긴급 손절] 제목 없음');
+}
+
 console.log('scenarios ' + h.ok() + ' passed, ' + findings.length + ' failed');
 findings.forEach(f => console.error('FAIL', f));
 process.exit(findings.length ? 1 : 0);

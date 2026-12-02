@@ -646,5 +646,20 @@ t('v0.8.9b I: getWatchTrends 시트 우선·야후 폴백+6시간 캐시·빈 �
   }
 });
 
+
+t('v0.8.9c: 보유 종목 ATR — 가격 이력 파일(prices_daily) 머리글 기준, 부족하면 야후로 보충', () => {
+  const hist = new SS(); const hs = hist.insertSheet('prices_daily');
+  const rows = [['date', 'market', 'code', 'close', 'volume', 'high', 'low', 'source']];
+  for (let i = 0; i < 30; i++) rows.push(['2026-10-' + String(i + 1).padStart(2, '0'), 'KR', '005930', 80000, 1, 81000, 79000, 'T']);
+  hs.getRange(1, 1, rows.length, 8).setValues(rows);
+  const origOpen = ctx.SpreadsheetApp.openById; props.HISTORY_ID = 'HIST';
+  ctx.SpreadsheetApp.openById = (id) => id === 'HIST' ? hist : main;
+  Object.keys(cacheStore).forEach((k) => { if (k.indexOf('atr_map_') === 0) delete cacheStore[k]; });
+  try {
+    const m = vm.runInContext("computeHoldingAtrMap_(['KR:005930', 'US:GOOG'], 22)", ctx);
+    assert.strictEqual(m['KR:005930'], 2000, '고가−저가 2000원 → ATR22 2000');
+    assert.ok(m['US:GOOG'] > 0, '이력 없는 미국 종목은 야후 일봉으로 계산: ' + m['US:GOOG']);
+  } finally { ctx.SpreadsheetApp.openById = origOpen; delete props.HISTORY_ID; }
+});
 console.log('webapp ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

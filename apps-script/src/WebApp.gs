@@ -245,48 +245,74 @@ function buildSectorStats_(scores) {
   }).sort(function (a, b) { return b.avg - a.avg; });
 }
 
-/** 보유 종목별 최신 ATR(22)을 6시간 CacheService 캐시 + 가격 이력 파일에서 조회 */
+/**
+ * 보유 종목별 최신 ATR(n). v0.8.9c(Claude): 예전 코드는 존재하지 않는 historySS_()·prices_kr/us 탭을 읽어 항상 빈 값이었다.
+ * 1순위 가격 이력 파일(prices_daily: date·market·code·close·volume·high·low) — 머리글 이름으로 읽음
+ * 2순위 이력이 n+1일 미만인 종목(미국 등)은 야후 1년 일봉. 결과는 6시간 캐시. 표시용이며 손절 판정(Code.gs)과는 무관.
+ */
 function computeHoldingAtrMap_(openKeys, atrN) {
   var out = {};
   if (!openKeys || !openKeys.length) return out;
-  var cacheKey = 'atr_map_v1_' + atrN + '_' + openKeys.slice().sort().join(',');
+  var cacheKey = 'atr_map_v2_' + atrN + '_' + openKeys.slice().sort().join(',');
   try {
     var cached = CacheService.getScriptCache().get(cacheKey);
     if (cached) return JSON.parse(cached);
   } catch (e) {}
+  var need = {};
+  openKeys.forEach(function (k) { need[k] = true; });
+  var byKey = {};
   try {
-    var need = {};
-    openKeys.forEach(function (k) { need[k] = true; });
-    var byKey = {};
-    ['KR', 'US'].forEach(function (mkt) {
-      var tab = mkt === 'US' ? 'prices_us' : 'prices_kr';
-      var sh = historySS_().getSheetByName(tab);
-      if (!sh || sh.getLastRow() < 2) return;
+    var sh = historySheet_();
+    if (sh && sh.getLastRow() >= 2) {
       var vals = sh.getDataRange().getValues();
-      for (var i = 1; i < vals.length; i++) {
-        var r = vals[i];
-        var c = Lib.normCode(mkt, r[1]);
-        var k = mkt + ':' + c;
-        if (!need[k]) continue;
-        var close = Number(r[4]);
-        if (!isFinite(close) || close <= 0) continue;
-        if (!byKey[k]) byKey[k] = [];
-        byKey[k].push({
-          date: String(r[0] || ''),
-          high: isFinite(Number(r[2])) && Number(r[2]) > 0 ? Number(r[2]) : close,
-          low: isFinite(Number(r[3])) && Number(r[3]) > 0 ? Number(r[3]) : close,
-          close: close
-        });
+      var head = vals[0].map(function (h) { return String(h || '').trim(); });
+      var iD = head.indexOf('date'), iM = head.indexOf('market'), iC = head.indexOf('code'), iCl = head.indexOf('close'), iH = head.indexOf('high'), iL = head.indexOf('low');
+      if (iD >= 0 && iM >= 0 && iC >= 0 && iCl >= 0) {
+        for (var i = 1; i < vals.length; i++) {
+          var r = vals[i];
+          var mk = String(r[iM] || '').toUpperCase();
+          var k = mk + ':' + Lib.normCode(mk, r[iC]);
+          if (!need[k]) continue;
+          var close = Number(r[iCl]);
+          if (!isFinite(close) || close <= 0) continue;
+          var hi = iH >= 0 ? Number(r[iH]) : NaN, lo = iL >= 0 ? Number(r[iL]) : NaN;
+          (byKey[k] = byKey[k] || []).push({ date: fmtDate_(r[iD]), high: isFinite(hi) && hi > 0 ? hi : null, low: isFinite(lo) && lo > 0 ? lo : null, close: close });   // 고가·저가가 없으면 손절 엔진(Lib.atr)처럼 계산하지 않고 야후로 넘김
+        }
       }
-    });
-    Object.keys(byKey).forEach(function (k) {
-      var bars = byKey[k];
-      bars.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
-      var a = Lib.atr(bars.slice(-(atrN + 15)), atrN);
-      if (a && isFinite(a) && a > 0) out[k] = a;
-    });
-    try { CacheService.getScriptCache().put(cacheKey, JSON.stringify(out), 21600); } catch (e) {}
+    }
   } catch (e) {}
+  var yahooNeed = [];
+  openKeys.forEach(function (k) {
+    var bars = byKey[k] || [];
+    bars.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+    var a = bars.length >= atrN + 1 ? Lib.atr(bars.slice(-(atrN + 15)), atrN) : null;
+    if (a && isFinite(a) && a > 0) out[k] = a;
+    else yahooNeed.push(k);
+  });
+  if (yahooNeed.length) {
+    try {
+      var reqs = yahooNeed.map(function (k) {
+        var p = k.split(':'), sym = p[0] === 'KR' ? p[1] + '.KS' : p[1].replace(/\./g, '-');
+        return { url: 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(sym) + '?range=3mo&interval=1d', muteHttpExceptions: true, headers: { 'User-Agent': 'Mozilla/5.0' } };
+      });
+      var resps = UrlFetchApp.fetchAll ? UrlFetchApp.fetchAll(reqs) : reqs.map(function (rq) { return UrlFetchApp.fetch(rq.url, rq); });
+      yahooNeed.forEach(function (k, idx) {
+        try {
+          var rsp = resps[idx];
+          if (!rsp || (rsp.getResponseCode && rsp.getResponseCode() >= 400)) return;
+          var res = JSON.parse(rsp.getContentText()).chart.result[0], q = res.indicators.quote[0], bars = [];
+          for (var j = 0; j < res.timestamp.length; j++) {
+            var cl = q.close && q.close[j];
+            if (!(cl > 0)) continue;
+            bars.push({ high: q.high && q.high[j] > 0 ? q.high[j] : cl, low: q.low && q.low[j] > 0 ? q.low[j] : cl, close: cl });
+          }
+          var a = bars.length >= atrN + 1 ? Lib.atr(bars.slice(-(atrN + 15)), atrN) : null;
+          if (a && isFinite(a) && a > 0) out[k] = a;
+        } catch (e2) {}
+      });
+    } catch (e) {}
+  }
+  try { CacheService.getScriptCache().put(cacheKey, JSON.stringify(out), 21600); } catch (e) {}
   return out;
 }
 

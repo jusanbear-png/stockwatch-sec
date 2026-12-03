@@ -1218,7 +1218,9 @@
           '<div class="relative h-2.5 rounded-full bg-[#f1f0ec]"><div class="absolute top-0 bottom-0 rounded-full bg-[#dbeafe]" style="left:' + at(R.low).toFixed(1) + '%;width:' + Math.max(1, at(R.high) - at(R.low)).toFixed(1) + '%"></div>' +
           (isNum(ref) ? '<span class="absolute -top-1 -bottom-1 w-[3px] rounded bg-[#1e3a8a]" style="left:calc(' + at(ref).toFixed(1) + '% - 1px)"></span>' : '') +
           '<span class="absolute top-0 bottom-0 w-1.5 bg-stone-900 rounded-full" style="left:calc(' + at(px).toFixed(1) + '% - 3px)"></span></div>' +
-          '<div class="flex justify-between text-[10px] text-stone-400"><span>파란 띠 = 시나리오 범위 · 세로선 = 기준</span><span>검은 점 = 현재가</span></div></div>';
+          '<div class="flex justify-between text-[10px] text-stone-400"><span>파란 띠 = 시나리오 범위 · 세로선 = 기준</span><span>검은 점 = 현재가</span></div>' +
+          (pos === '범위 위' ? '<p class="text-[11px] text-stone-600 leading-relaxed">범위 위라고 비싸다는 판정은 아니에요. 이 계산은 "5년 뒤엔 초과수익이 없다"는 기본 가정이라, 시장이 더 오래 가는 초과수익이나 더 높은 성장을 기대하면 가격이 범위 위에 있어요(괴리 원인 후보 · 확인 안 됨).</p>'
+            : (pos === '범위 아래' ? '<p class="text-[11px] text-stone-600 leading-relaxed">범위 아래라고 무조건 싸다는 뜻은 아니에요. 이익 감소 전망·일회성 이익·지배구조 할인·자료 오류 같은 원인이 있는지 먼저 확인이 필요해요(괴리 원인 후보 · 확인 안 됨).</p>' : '')) + '</div>';
       } else if (R && !isNum(px)) bar = '<p class="text-[10px] text-stone-400">현재가를 아직 못 받아 위치는 비워 뒀어요(실시간 갱신 후 표시).</p>';
       const rows = (res.cases || []).map((c) => '<tr class="border-t border-[#efeee9]"><td class="py-1 pr-2 text-stone-700">' + escHtml(c.label) + '</td><td class="py-1 pr-2 text-right tnum font-medium whitespace-nowrap">' + (isNum(c.per_share) ? fp(c.per_share) : '<span class="text-stone-400" title="' + escHtml(c.why || '') + '">보류</span>') + '</td><td class="py-1 text-right tnum text-stone-500">' + (isNum(c.terminal_share) ? Math.round(c.terminal_share * 100) + '%' : '—') + '</td></tr>').join('');
       const pc = (v, d) => isNum(v) ? (v * 100).toFixed(d === undefined ? 1 : d) + '%' : 'N/A';

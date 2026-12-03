@@ -350,6 +350,7 @@ function valuationFromInputs_(vin, risk, indName, today) {
   notes.push('운전자본 증감은 업종 매출÷투하자본 비율 안에 들어 있다고 보고 따로 계산하지 않았어요.');
   notes.push('리스부채·스톡옵션 등 희석 증권은 반영하지 않았어요.');
   if (vin.shares_note) notes.push(vin.shares_note);
+  if (vin.oi_note) notes.push(vin.oi_note);
   return {
     ok: true, cur: vin.cur, engine: 'B_engine ' + VEng.VERSION + '(JS 이식)', model: 'FCFF',
     growth_outlier: gOutlier,

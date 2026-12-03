@@ -202,6 +202,7 @@ t('미국: 재료 탭이 없으면 안내(저장 안 함), 가져온 뒤 바로 
 t('화면: 상세 열 때 자동 호출·시트 입력 필요 문구 없음·원칙 문구', () => {
   const html = fs.readFileSync(__dirname + '/../src/Dashboard.html', 'utf8');
   assert.ok(/getValuationBand\(/.test(html), '자동 호출');
+  assert.ok(/무조건 싸다는 뜻은 아니에요/.test(html) && /비싸다는 판정은 아니에요/.test(html), '범위 위·아래 해석(B8)');
   assert.ok(!/탭에 보수\(low\)·기본\(base\)·낙관\(high\) 기준값을 넣으면/.test(html), '시트 입력 안내 문구 제거');
   assert.ok(/기대값·확률|확률 구간/.test(html) || /reference_meaning/.test(html));
   assert.ok(!/목표가는|매수 추천|매도 추천/.test(html.slice(html.indexOf('renderValBand'), html.indexOf('renderValBand') + 6000)));

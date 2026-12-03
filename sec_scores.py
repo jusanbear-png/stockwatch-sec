@@ -758,12 +758,20 @@ def val_inputs(cf, m, sic, fin):
     sti = instant_at(instants(cf, VAL_STI), end, tol=40) if end else None
     nci = instant_at(instants(cf, VAL_NCI), end, tol=40) if end else None
     rnd = lambda x: None if x is None else round(x)
+    # 영업이익 태그(OperatingIncomeLoss)가 없는 회사(LLY·XOM·JNJ 등)는 세전이익 + 이자비용을 영업이익 대용으로 쓴다(가치 재료에만, 점수는 그대로)
+    oi_ttm, oi_a, oi_note = m.get('oi_ttm'), [yr(oi_d, i) for i in range(5)], ''
+    if oi_ttm is None:
+        pt = ttm('pretax')
+        if pt is not None:
+            oi_ttm = pt + abs(intp or 0)
+            oi_a = [None if yr(D['pretax'], i) is None else yr(D['pretax'], i) + abs(yr(D['int'], i) or 0) for i in range(5)]
+            oi_note = '영업이익 항목이 없어 세전이익 + 이자비용을 영업이익 대용으로 썼어요(영업외 손익이 섞일 수 있음).'
     shares = None if m.get('val_note') else m.get('shares_now')       # 종류주 가격·주식 수 불일치면 주당가치 보류
     return {
         'v': 1, 'cur': 'USD', 'sic': str(sic), 'period_end': m.get('period_end'), 'src': 'SEC companyfacts · ' + str(m.get('period_end') or ''),
-        'rev_ttm': rnd(m.get('rev_ttm')), 'oi_ttm': rnd(m.get('oi_ttm')), 'da_ttm': rnd(m.get('da_ttm')),
+        'rev_ttm': rnd(m.get('rev_ttm')), 'oi_ttm': rnd(oi_ttm), 'oi_note': oi_note, 'da_ttm': rnd(m.get('da_ttm')),
         'capex_ttm': None if capex is None else round(abs(capex) + abs(intang or 0)), 'int_ttm': None if intp is None else round(abs(intp)),
-        'rev_a': [rnd(yr(rev_d, i)) for i in range(5)], 'oi_a': [rnd(yr(oi_d, i)) for i in range(5)],
+        'rev_a': [rnd(yr(rev_d, i)) for i in range(5)], 'oi_a': [rnd(x) for x in oi_a],
         'tax_a': [rnd(yr(D['tax'], i)) for i in range(3)], 'pretax_a': [rnd(yr(D['pretax'], i)) for i in range(3)],
         'cash': rnd(m.get('cash_now')), 'sti': rnd(sti), 'debt': rnd(m.get('debt_now')),
         'nci': 0 if nci is None else round(nci),          # 비지배지분 태그가 없으면 공시상 없음으로 봄(해석)

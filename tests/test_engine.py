@@ -46,6 +46,12 @@ class ValInputsUS(unittest.TestCase):
         self.assertEqual(v['period_end'], '2026-09-30')
         self.assertEqual(v['capex_ttm'], round(70 * 1.9))           # 분기 누적이 없으면 사업연도 값
         json.dumps(v)                                                  # CSV에 넣을 수 있음
+    def test_oi_fallback(self):
+        cf = self.cf(); del cf['facts']['us-gaap']['OperatingIncomeLoss']
+        m = S.company_metrics(cf, {'price': 30, 'yearend': {}, 'months': 130})
+        v = S.val_inputs(cf, m, '2834', False)
+        self.assertEqual(v['oi_a'][0], round(140 * 1.9 + 5)); self.assertTrue(v['oi_note'])
+        self.assertIsNotNone(v['oi_ttm'])
     def test_financial_and_share_mismatch(self):
         self.assertEqual(S.val_inputs({}, {}, '6021', True), {'v': 1, 'fin': True})
         cf = self.cf(); m = S.company_metrics(cf, {'price': 30, 'yearend': {}, 'months': 130}); m['val_note'] = 'x'

@@ -49,6 +49,12 @@ t('기준 시나리오·범위: 기준값이 범위 안, 이름 붙인 대안, �
   assert.strictEqual(r.cases.find(c => c.id === 'k_up').per_share < r.reference, true, '할인율 올리면 낮아짐');
   assert.ok(r.cases.find(c => c.id === 'moat').per_share > r.reference, '초과수익 지속이면 높아짐');
 });
+t('민감도 표(B5·B7): 할인율 × 초과수익 3×3, 기준 칸 = 기준값, 초과수익 늘면 커짐', () => {
+  const r = calc(VIN);
+  assert.strictEqual(r.sens.vals.length, 3); assert.strictEqual(r.sens.vals[0].length, 3);
+  close(r.sens.vals[0][1], r.reference, '기준 칸');
+  assert.ok(r.sens.vals[2][1] > r.sens.vals[0][1] && r.sens.vals[0][0] > r.sens.vals[0][2]);
+});
 t('가정 기록: 업종 베타 재레버리지·시총 가중 아님·세율·위험 입력 출처', () => {
   const a = calc(VIN).a;
   close(a.beta_l, 1.50 * (1 + (1 - 0.275) * 0.0259), 'beta_l');

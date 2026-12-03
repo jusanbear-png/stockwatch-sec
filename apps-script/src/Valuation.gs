@@ -339,6 +339,16 @@ function valuationFromInputs_(vin, risk, indName, today) {
     return { id: d[0], label: d[1], delta: d[2], status: r.status, per_share: ps, equity: r.status === 'ok' ? r.equity : null,
       ev: r.status === 'ok' ? r.EV : null, terminal_share: r.status === 'ok' ? r.terminal_share : null, why: why };
   });
+  // 민감도(B5·B7): 결과에 가장 큰 두 가정 = 할인율 × 터미널 초과수익(ROIC − 할인율 스프레드). 실제로 계산한 칸만
+  var sens = { rows: [0, 0.015, 0.03], cols: [-0.01, 0, 0.01], vals: [] };
+  sens.rows.forEach(function (sp) {
+    sens.vals.push(sens.cols.map(function (dk) {
+      var kk = wacc + dk;
+      if (kk <= gT + 0.005 || !(shares > 0)) return null;
+      var r = VEng.runCase(base, { k: kk, roic_T: kk + sp });
+      return (r.status === 'ok' && r.per_share.status === 'ok') ? r.per_share.per_share : null;
+    }));
+  });
   var okc = cases.filter(function (c) { return c.per_share !== null; }), b0 = cases[0];
   var range = null;
   if (okc.length) {
@@ -357,7 +367,7 @@ function valuationFromInputs_(vin, risk, indName, today) {
     reference: b0.per_share, reference_meaning: '기준 시나리오 결과예요. 기대값·확률상 중앙값이 아니에요.',
     range: range, range_meaning: '계산된 시나리오 값의 최소~최대예요. 확률 구간이나 보장된 바닥이 아니에요.',
     cases: cases.map(function (c) { return { id: c.id, label: c.label, per_share: c.per_share, equity: c.equity, terminal_share: c.terminal_share, why: c.why }; }),
-    terminal_share: b0.terminal_share,
+    terminal_share: b0.terminal_share, sens: sens,
     a: { industry: ind, industry_src: VAL_DMD_ASOF, rev0: rev0, margin_ttm: mTtm, margin_avg: mAvg, margin_n: ms.length, g0: g0, g_src: gSrc, gT: gT, gT_src: risk.gT_src, H: H,
       tax_op: taxOp, tax_src: taxSrc, taxm: taxm, taxm_src: risk.taxm_src, s2c: s2c, beta_u: bu, de: de, beta_l: bl, rf: risk.rf, rf_src: risk.rf_src, erp: risk.erp, erp_src: risk.erp_src,
       ke: ke, kd: kd, rating: rating, coverage: cov, wacc: wacc, roic_T: wacc, period_end: vin.period_end, elapsed: el,
@@ -488,7 +498,7 @@ function getValuationBand(market, code, name, curPx) {
   if (!res) {
     try {
       var vin = m === 'KR' ? valInputsKR_(c, name) : valInputsUS_(c);
-      if (vin.fin) res = { ok: false, hold: '금융업(은행·보험·증권 등)은 자동 가치평가를 지원하지 않아요(현금흐름 할인 모형이 맞지 않음).', fin: true };
+      if (vin.fin) res = { ok: false, hold: '금융업(은행·보험·증권)은 자동 가치평가를 하지 않아요. 예금·차입이 "원재료"라 영업현금흐름과 부채를 나눌 수 없어 현금흐름 할인 모형이 맞지 않고, 프로젝트 지침도 금융업 가치평가는 미지원(P8)이에요. 대신 아래 PBR 위치와 금융 점수(ROE·PBR)로 상대 위치를 보세요.', fin: true };
       else if (vin.hold) res = { ok: false, hold: vin.hold };
       else {
         var ind = m === 'KR' ? valIndustryKR_(vin.induty) : valIndustryUS_(vin.sic);

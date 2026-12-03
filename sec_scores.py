@@ -432,6 +432,7 @@ def company_metrics(cf, px):
         m['shares_src'] = 'dei' if dei and not wv else ('wavg' if not dei else 'dei+wavg')
     if px and px.get('splits'):
         sh = normalize_shares(sh, px['splits'])
+    m['shares_now'] = sh[max(sh)] if sh else None          # v0.8.9j 자동 가격밴드용(가격과 무관한 주식 수)
     m['per_now'] = m['pbr_now'] = m['per_pct'] = m['pbr_pct'] = None
     m['mcap'] = None
     if px and px.get('price'):
@@ -730,6 +731,46 @@ def latest_floats():
                 out[c] = (x['val'], x['end'])
     return out
 
+# v0.8.9j: 자동 가격밴드(프로젝트 지침 B7) 재료 — 한국 FLib.valInputs와 같은 키. 계산은 웹 앱(Valuation.gs)이 종목 상세를 열 때 한다.
+VAL_C = {
+    'tax': ['IncomeTaxExpenseBenefit', 'IncomeTaxExpenseBenefitContinuingOperations'],
+    'pretax': ['IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest',
+               'IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments',
+               'IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic'],
+    'capex': ['PaymentsToAcquirePropertyPlantAndEquipment', 'PaymentsToAcquireProductiveAssets'],
+    'intang': ['PaymentsToAcquireIntangibleAssets'],
+    'int': ['InterestPaidNet', 'InterestPaid', 'InterestExpense', 'InterestExpenseNonoperating', 'InterestExpenseDebt'],
+}
+VAL_STI = ['ShortTermInvestments', 'MarketableSecuritiesCurrent', 'AvailableForSaleSecuritiesDebtSecuritiesCurrent']
+VAL_NCI = ['MinorityInterest']
+
+def val_inputs(cf, m, sic, fin):
+    """회사 1개의 가치 재료(금액은 USD 그대로, 모르면 None). 금융업은 {'fin': True}만."""
+    if fin:
+        return {'v': 1, 'fin': True}
+    fys = m.get('fys') or []
+    D = {k: durations(cf, v) for k, v in VAL_C.items()}
+    rev_d, oi_d = durations(cf, C['rev']), durations(cf, C['oi'])
+    yr = lambda dur, i: annual_value(dur, fys[i]) if i < len(fys) else None
+    ttm = lambda k: ttm_series(D[k], fys)[0] if fys else None
+    capex, intang, intp = ttm('capex'), ttm('intang'), ttm('int')
+    end = m.get('bs_date')
+    sti = instant_at(instants(cf, VAL_STI), end, tol=40) if end else None
+    nci = instant_at(instants(cf, VAL_NCI), end, tol=40) if end else None
+    rnd = lambda x: None if x is None else round(x)
+    shares = None if m.get('val_note') else m.get('shares_now')       # 종류주 가격·주식 수 불일치면 주당가치 보류
+    return {
+        'v': 1, 'cur': 'USD', 'sic': str(sic), 'period_end': m.get('period_end'), 'src': 'SEC companyfacts · ' + str(m.get('period_end') or ''),
+        'rev_ttm': rnd(m.get('rev_ttm')), 'oi_ttm': rnd(m.get('oi_ttm')), 'da_ttm': rnd(m.get('da_ttm')),
+        'capex_ttm': None if capex is None else round(abs(capex) + abs(intang or 0)), 'int_ttm': None if intp is None else round(abs(intp)),
+        'rev_a': [rnd(yr(rev_d, i)) for i in range(5)], 'oi_a': [rnd(yr(oi_d, i)) for i in range(5)],
+        'tax_a': [rnd(yr(D['tax'], i)) for i in range(3)], 'pretax_a': [rnd(yr(D['pretax'], i)) for i in range(3)],
+        'cash': rnd(m.get('cash_now')), 'sti': rnd(sti), 'debt': rnd(m.get('debt_now')),
+        'nci': 0 if nci is None else round(nci),          # 비지배지분 태그가 없으면 공시상 없음으로 봄(해석)
+        'shares': None if not shares else round(shares),
+        'shares_note': '' if shares else ('종류주 가격·주식 수가 맞지 않아 주당가치는 보류했어요.' if m.get('val_note') else ''),
+    }
+
 def main():
     global UA_SEC
     email = os.environ.get('SEC_EMAIL', '').strip()
@@ -804,7 +845,12 @@ def main():
                 for k in ('per_now', 'pbr_now', 'per_pct', 'pbr_pct', 'mcap', 'ev_ebit', 'div_per'):
                     m[k] = None
                 m['val_note'] = '주식 수·가격 불일치(종류주) — 밸류 N/A'
-            results.append({'pick': pick, 'float': fl, 'sic': str(sic), 'm': m, 'px': px, 'fin': is_financial(sic)})
+            fin = is_financial(sic)
+            try:
+                vin = val_inputs(cf, m, sic, fin)
+            except Exception as e:                           # 가치 재료는 점수와 별개 — 실패해도 점수는 계속
+                vin = None; log('가치 재료 실패', t, repr(e)[:120])
+            results.append({'pick': pick, 'float': fl, 'sic': str(sic), 'm': m, 'px': px, 'fin': fin, 'vin': vin})
         except Exception as e:
             log('실패', t, repr(e)[:160])
             uni_rows.append(['US', t, name, cik, ex, fl or '', '', '제외', 'Y', '수집 실패', '', today])
@@ -919,6 +965,9 @@ def main():
         w = csv.writer(fh); w.writerow(SCORE_HEAD); w.writerows(out)
     with open('out/us_universe.csv', 'w', newline='', encoding='utf-8') as fh:
         w = csv.writer(fh); w.writerow(UNI_HEAD); w.writerows(uni_rows)
+    with open('out/us_valinputs.csv', 'w', newline='', encoding='utf-8') as fh:
+        w = csv.writer(fh); w.writerow(['market', 'code', 'as_of', 'data_json'])
+        w.writerows([['US', r['pick'][2], today, json.dumps(r['vin'], ensure_ascii=False, separators=(',', ':'))] for r in results if r.get('vin')])
     n_rank = sum(1 for x in out if x[5] == '순위')
     diag = {r['pick'][2]: r['m'].get('diag') for r in results if r['pick'][2] in must}
     status = {'state': 'done', 'scoring_ver': SCORING_VER, 'finished_at': dt.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'), 'diag': diag, 'as_of': today, 'scored': len(out), 'ranked': n_rank, 'excluded': sum(1 for u in uni_rows if u[8] == 'Y'),

@@ -130,11 +130,11 @@ ctx.UrlFetchApp = { fetch: (url) => { fetches.push(url); return routeFetch(url);
 fscResponder = () => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ response: { body: { items: '' } } }) });
 
 vm.createContext(ctx);
-['Code.gs', 'Fund.gs', 'WebApp.gs'].forEach(f => vm.runInContext(fs.readFileSync(__dirname + '/../src/' + f, 'utf8'), ctx));
+['Code.gs', 'Fund.gs', 'WebApp.gs', 'Valuation.gs'].forEach(f => vm.runInContext(fs.readFileSync(__dirname + '/../src/' + f, 'utf8'), ctx));
 const run = code => vm.runInContext(code, ctx);
 const call = (fn, ...args) => run(fn + '(' + args.map(a => JSON.stringify(a)).join(',') + ')');
 const tab = n => main.getSheetByName(n).data;
 const findings = [];
 let ok = 0;
 const check = (c, m) => { if (c) ok++; else findings.push(m); };
-module.exports = { run, call, tab, main, GF, YH, mails, files, ctx, check, findings, setNow: (iso) => { NOW = Date.parse(iso); }, getNow: () => NOW, FakeDate, RealDate, fmt, cacheStore, fetches, ok: () => ok };
+module.exports = { setFetch: (fn) => { fscResponder = fn; }, props, run, call, tab, main, GF, YH, mails, files, ctx, check, findings, setNow: (iso) => { NOW = Date.parse(iso); }, getNow: () => NOW, FakeDate, RealDate, fmt, cacheStore, fetches, ok: () => ok };

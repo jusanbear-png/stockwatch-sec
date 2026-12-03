@@ -2,7 +2,7 @@ name: 시험(코드 바꿀 때마다)
 on:
   push:
     branches: [main]
-    paths: ['apps-script/**', 'shared/**', 'sec_scores.py', 'tests/**', '.github/workflows/tests.yml']
+    paths: ['apps-script/**', 'shared/**', 'engine/**', 'sec_scores.py', 'tests/**', '.github/workflows/tests.yml']
   workflow_dispatch:
 permissions:
   contents: read

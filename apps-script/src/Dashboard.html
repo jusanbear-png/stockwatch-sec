@@ -680,6 +680,9 @@
               <strong class="text-stone-900">③ 재무 점수:</strong> 10점 만점(금융업 4점), 5개 분류 × 2점. 공시가 없는 칸은 0점으로 두지 않고 같은 업종 중앙값으로 채운 뒤 &ldquo;채움 n개&rdquo;로 표시해요(2개 이상이면 &ldquo;추정 점수&rdquo; 배지). 계산된 조건 수가 7개 미만이면 순위에서 빠져요. 저평가는 자기 과거 PER·PBR 위치와 같은 업종 중앙값을 둘 다 보고 낮은 쪽 점수를 써요(둘 다 싸야 만점). 종목 이름 옆 &ldquo;영업외 이익 큼·이익 정점 의심·레버리지 ROE&rdquo; 배지는 점수에 넣지 않는 점검 표시예요.
             </li>
             <li>
+              <strong class="text-stone-900">③-1 시나리오별 가격밴드:</strong> 종목 상세를 열면 프로젝트 지침의 가치 계산(B1~B7)을 자동으로 돌려요. 사업을 굴리고 재투자한 뒤 남는 현금(FCFF)을 5년 + 그 뒤로 나눠 지금 가치로 바꾸고, 현금·차입금을 더하고 빼서 주당가치를 내요. 기준 시나리오 1개와 가정 하나씩만 바꾼 대안(평균 마진·성장 0%·할인율 ±1%p·초과수익 지속)의 최소~최대가 범위예요. 현재가는 계산에 넣지 않고 끝난 뒤 위치만 비교해요. 금융업·ETF는 계산하지 않고, 자동 가정이라 중요한 종목은 대화에서 근거를 넣어 다시 보는 게 맞아요. 시트 <code>valuation</code>에 직접 적은 값이 있으면 그 아래 한 줄로 함께 보여요.
+            </li>
+            <li>
               <strong class="text-stone-900">④ 내 규칙 점검:</strong> 내가 정한 종목당 최대 금액·손절 시 자산 타격 한도와 지금 상태를 비교하기만 해요.
             </li>
           </ol>
@@ -801,6 +804,11 @@
       b_fill: '공시가 없어 같은 업종 중앙값으로 대신 채운 조건 수예요.',
       b_cnt: '10개 조건 중 실제로 계산된 조건 수예요. 7개 미만이면 순위에서 빠져요.',
       b_pct: '비교 기간 값들 중 지금 값이 아래에서 몇 % 위치인지예요. 0% = 비교 기간 중 가장 낮음.',
+      b_vband: '프로젝트 지침의 가치 계산(B1~B7)을 자동으로 돌린 결과예요.\n사업을 굴리고 재투자한 뒤 남는 현금(FCFF)을 앞으로 5년 + 그 뒤로 나눠 지금 가치로 바꾸고, 현금·차입금을 더하고 빼 주당가치를 냈어요.\n현재가는 계산에 넣지 않고, 끝난 뒤 위치 비교에만 써요.',
+      b_vref: '가장 기본이 되는 가정 묶음(최근 4분기 영업이익률 유지, 최근 성장률에서 장기 성장률로 수렴, 초과수익 없음)으로 계산한 값이에요.\n기대값이나 확률상 가운데 값이 아니에요.',
+      b_vrange: '가정을 하나씩 바꾼 시나리오(평균 마진·성장 0%·할인율 ±1%p·초과수익 지속)의 최소~최대예요.\n확률 구간이 아니고, 하단도 보장된 바닥이 아니에요.',
+      b_vroom: '(기준값 − 현재가) ÷ 기준값이에요. 매수 문턱이나 기대수익률이 아니에요.',
+      b_vterm: '전체 가치 중 5년 뒤(터미널) 부분이 차지하는 비율이에요. 높을수록 먼 미래 가정 하나에 결과가 크게 흔들려요.',
       b_gap: '(기준값 − 현재가) ÷ 현재가. 기준값은 가정에 따른 값이라 기대값이 아니에요.',
       b_scband: '보수·기본·낙관 가정별 값이에요. 확률이 아니고, 하단은 바닥이 아니에요.',
       b_moat: '경쟁사가 쉽게 따라오지 못하게 하는 구조적 강점이에요.',
@@ -834,7 +842,8 @@
       livePriceCache: {}, qualAutoTried: {}, qualAutoTimer: null, qualBusy: {}, qualTick: null,
       flowMkt: 'US', secStatMkt: 'KR', flowData: null, flowLoading: false, mktBriefs: { US: null, KR: null },
       watchTrends: {}, watchTrendsLoading: false, watchTrendsErr: '',
-      split3Cache: {}, split3Open: false, split3Loading: false
+      split3Cache: {}, split3Open: false, split3Loading: false,
+      valBand: {}, valBandBusy: {}
     };
     function getActiveWeights() {
       return state.wprof === 'custom' ? state.customW : (WEIGHT_PROFILES[state.wprof] || WEIGHT_PROFILES.balanced).w;
@@ -1160,6 +1169,87 @@
     }
 
     // 3. 종목 상세 탭
+    // v0.8.9j 자동 가격밴드(지침 B1~B7 방식: FCFF·기준 시나리오 + 이름 붙인 대안 → 범위). 현재가는 계산 뒤 위치 비교에만 씀
+    function valCurPx(key) {
+      const held = (DATA.holdings || []).find((h) => h.key === key);
+      if (held && isNum(held.price)) return held.price;
+      return isNum(state.livePriceCache[key]) ? state.livePriceCache[key] : null;
+    }
+    function renderValBand(s) {
+      const box = document.getElementById('val-auto');
+      if (!box) return;
+      const key = box.getAttribute('data-key');
+      if (key !== state.detailKey) return;
+      const mk = key.split(':')[0], cd = key.slice(mk.length + 1);
+      const head = (right) => '<div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5"><span class="font-semibold text-stone-800"><span class="tip-trigger" data-tip="b_vband">시나리오별 가격밴드</span> <span class="text-[11px] font-normal text-stone-500">현금흐름 할인(FCFF) · 자동 계산</span></span>' + (right || '') + '</div>';
+      if (s && s.notScored) { box.innerHTML = '<div class="space-y-1.5">' + head('') + '<p class="text-[11px] text-stone-500">재무 점수 대상이 아닌 종목(ETF·목록 밖)이라 자동 가격밴드는 계산하지 않아요.</p></div>'; return; }
+      const res = state.valBand[key];
+      if (!res) {
+        box.innerHTML = '<div class="space-y-1.5">' + head('') + '<p class="text-[11px] text-stone-500"><span class="inline-block w-1.5 h-1.5 rounded-full bg-blue-600 mr-1 align-middle animate-pulse"></span>재무 재료를 불러와 시나리오를 계산하는 중이에요' + (mk === 'KR' ? '(처음 여는 한국 종목은 DART 조회로 몇 초 걸려요)' : '') + '...</p></div>';
+        if (!state.valBandBusy[key]) {
+          state.valBandBusy[key] = true;
+          google.script.run
+            .withSuccessHandler((r) => { state.valBandBusy[key] = false; state.valBand[key] = r || { ok: false, hold: '응답이 비어 있어요.' }; renderValBand(null); })
+            .withFailureHandler((e) => { state.valBandBusy[key] = false; state.valBand[key] = { ok: false, hold: '불러오지 못했어요: ' + (e && e.message ? e.message : e), retry: true }; renderValBand(null); })
+            .getValuationBand(mk, cd, s ? s.name : '');
+        }
+        return;
+      }
+      if (!res.ok) {
+        box.innerHTML = '<div class="space-y-1.5">' + head('') + '<p class="text-[11px] text-stone-600 bg-white border border-[#ecebe6] rounded-lg px-2.5 py-2">' + escHtml(res.hold || '계산하지 못했어요.') + '</p>' +
+          (res.retry || res.error ? '<button type="button" id="btn-val-retry" class="text-[11px] text-blue-700 hover:underline">다시 계산</button>' : '') + '</div>';
+        const rb = document.getElementById('btn-val-retry');
+        if (rb) rb.onclick = () => { delete state.valBand[key]; renderValBand(null); };
+        return;
+      }
+      const px = valCurPx(key), R = res.range, ref = res.reference, a = res.a || {};
+      const fp = (v) => isNum(v) ? fmtPrice(mk, v) : '—';
+      const gap = (v) => (isNum(px) && isNum(v) && px > 0) ? '<div class="text-[10px] tnum text-stone-500">현재가 대비 ' + ((v - px) / px * 100 >= 0 ? '+' : '') + ((v - px) / px * 100).toFixed(1) + '%</div>' : '';
+      const card = (title, sub, v, cls, tip) => '<div class="rounded-lg border p-2 sm:p-2.5 min-w-0 ' + cls + '"><div class="text-[10px] opacity-80' + (tip ? ' tip-trigger' : '') + '"' + (tip ? ' data-tip="' + tip + '"' : '') + '>' + title + '</div><div class="text-[13px] sm:text-sm font-semibold tnum mt-0.5 whitespace-nowrap">' + fp(v) + '</div>' + gap(v) +
+        (sub ? '<div class="text-[10px] opacity-70 leading-snug mt-0.5 break-keep">' + escHtml(sub) + '</div>' : '') + '</div>';
+      let bar = '';
+      if (R && R.high > R.low && isNum(px)) {
+        const span = R.high - R.low, lo = Math.min(R.low, px), hi = Math.max(R.high, px), w = hi - lo;
+        const at = (v) => Math.max(0, Math.min(100, (v - lo) / w * 100));
+        const pos = px < R.low ? '범위 아래' : (px > R.high ? '범위 위' : '범위 안');
+        const room = isNum(ref) && ref > 0 ? (ref - px) / ref : null;
+        bar = '<div class="space-y-1.5 pt-1"><div class="flex flex-wrap justify-between gap-x-2 text-[11px]"><span class="text-stone-600">현재가 위치: <strong class="text-stone-900">' + pos + '</strong>' +
+          (room !== null ? ' · <span class="tip-trigger" data-tip="b_vroom">기준 시나리오 대비 ' + (room >= 0 ? '여유 ' : '초과 ') + Math.abs(room * 100).toFixed(1) + '%</span>' : '') + '</span><span class="tnum text-stone-500">현재 ' + fp(px) + '</span></div>' +
+          '<div class="relative h-2.5 rounded-full bg-[#f1f0ec]"><div class="absolute top-0 bottom-0 rounded-full bg-[#dbeafe]" style="left:' + at(R.low).toFixed(1) + '%;width:' + Math.max(1, at(R.high) - at(R.low)).toFixed(1) + '%"></div>' +
+          (isNum(ref) ? '<span class="absolute -top-1 -bottom-1 w-[3px] rounded bg-[#1e3a8a]" style="left:calc(' + at(ref).toFixed(1) + '% - 1px)"></span>' : '') +
+          '<span class="absolute top-0 bottom-0 w-1.5 bg-stone-900 rounded-full" style="left:calc(' + at(px).toFixed(1) + '% - 3px)"></span></div>' +
+          '<div class="flex justify-between text-[10px] text-stone-400"><span>파란 띠 = 시나리오 범위 · 세로선 = 기준</span><span>검은 점 = 현재가</span></div></div>';
+      } else if (R && !isNum(px)) bar = '<p class="text-[10px] text-stone-400">현재가를 아직 못 받아 위치는 비워 뒀어요(실시간 갱신 후 표시).</p>';
+      const rows = (res.cases || []).map((c) => '<tr class="border-t border-[#efeee9]"><td class="py-1 pr-2 text-stone-700">' + escHtml(c.label) + '</td><td class="py-1 pr-2 text-right tnum font-medium whitespace-nowrap">' + (isNum(c.per_share) ? fp(c.per_share) : '<span class="text-stone-400" title="' + escHtml(c.why || '') + '">보류</span>') + '</td><td class="py-1 text-right tnum text-stone-500">' + (isNum(c.terminal_share) ? Math.round(c.terminal_share * 100) + '%' : '—') + '</td></tr>').join('');
+      const pc = (v, d) => isNum(v) ? (v * 100).toFixed(d === undefined ? 1 : d) + '%' : 'N/A';
+      const big = (v) => !isNum(v) ? 'N/A' : (mk === 'KR' ? (Math.abs(v) >= 1e12 ? (v / 1e12).toFixed(2) + '조' : Math.round(v / 1e8).toLocaleString() + '억') : '$' + (Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : (v / 1e6).toFixed(0) + 'M'));
+      const li = (k, v) => '<li><span class="text-stone-500">' + k + '</span> ' + v + '</li>';
+      const asm = [
+        li('업종 가정', escHtml(a.industry) + ' — 무차입 베타 ' + (isNum(a.beta_u) ? a.beta_u.toFixed(2) : 'N/A') + ', 부채/자본 ' + pc(a.de, 0) + ' → 재레버리지 베타 ' + (isNum(a.beta_l) ? a.beta_l.toFixed(2) : 'N/A') + ' (' + escHtml(a.industry_src) + ')'),
+        li('할인율(WACC)', pc(a.wacc, 2) + ' = 자기자본비용 ' + pc(a.ke, 2) + '·차입비용 ' + pc(a.kd, 2) + '(' + escHtml(a.rating) + ')'),
+        li('무위험 금리', escHtml(a.rf_src)), li('시장위험 프리미엄', escHtml(a.erp_src)),
+        li('성장', '출발 ' + pc(a.g0) + '(' + escHtml(a.g_src) + ') → ' + a.H + '년 뒤 장기 ' + pc(a.gT) + ' — ' + escHtml(a.gT_src)),
+        li('영업이익률', '최근 4분기 ' + pc(a.margin_ttm) + (isNum(a.margin_avg) ? ' · 과거 ' + a.margin_n + '년 평균 ' + pc(a.margin_avg) : '')),
+        li('영업 세율', pc(a.tax_op) + ' — ' + escHtml(a.tax_src)),
+        li('재투자', '매출 1 늘 때 투하자본 1/' + (isNum(a.s2c) ? a.s2c.toFixed(2) : 'N/A') + ' 필요(업종 매출÷투하자본) · 터미널 ROIC = 할인율(초과수익 없음)'),
+        li('청구권', '현금 ' + big(a.cash) + ' + 단기금융상품 ' + big(a.sti) + ' − 차입금 ' + big(a.debt) + ' − 비지배지분 ' + big(a.nci) + ' · 주식 수 ' + (isNum(a.shares) ? Math.round(a.shares).toLocaleString() + '주' : 'N/A')),
+        li('재무 기준', escHtml(a.src || '') + ' · 기준일 ' + escHtml(a.period_end || '') + ' · 위험 입력 ' + escHtml(a.risk_asof || ''))
+      ].join('');
+      box.innerHTML = '<div class="space-y-2.5">' + head('<span class="text-[10px] text-stone-400">' + escHtml(res.computed_at || '') + ' 계산</span>') +
+        (res.growth_outlier ? '<p class="text-[11px] text-[#7c4300] bg-[#fff6e6] border border-[#f3d9a4] rounded-lg px-2.5 py-1.5">출발 성장률 ' + pc(a.g0) + '는 보통 기업 분포 밖이에요. 기준 시나리오가 이 가정에 크게 기대요.</p>' : '') +
+        '<div class="grid grid-cols-3 gap-2">' +
+          card('범위 하단', R ? R.low_label : '', R ? R.low : null, 'bg-[#f7f7f5] border-[#e2e1db] text-stone-800', 'b_vrange') +
+          card('기준 시나리오', isNum(ref) ? '' : '성립 안 함', ref, 'bg-[#eff6ff]/70 border-[#bfdbfe] text-[#1e3a8a]', 'b_vref') +
+          card('범위 상단', R ? R.high_label : '', R ? R.high : null, 'bg-[#f7f7f5] border-[#e2e1db] text-stone-800', 'b_vrange') +
+        '</div>' + bar +
+        '<p class="text-[10px] text-stone-500 leading-relaxed">기준값은 기대값·확률상 중앙값이 아니고, 범위는 확률 구간·안전한 바닥이 아니에요. 목표가나 매매 추천이 아니에요. 자동 가정이라 근거가 약한 부분: ' + escHtml((res.weak || []).join(' · ')) + '.</p>' +
+        '<details class="text-[11px]"><summary class="cursor-pointer text-stone-600 select-none">시나리오별 값 (' + (res.cases || []).length + '개) · 터미널 비중 ' + pc(res.terminal_share, 0) + '</summary>' +
+          '<table class="w-full mt-1.5"><thead><tr class="text-[10px] text-stone-400"><th class="text-left font-normal pb-1">시나리오</th><th class="text-right font-normal pb-1">주당가치</th><th class="text-right font-normal pb-1 whitespace-nowrap"><span class="tip-trigger" data-tip="b_vterm">터미널 비중</span></th></tr></thead><tbody>' + rows + '</tbody></table></details>' +
+        '<details class="text-[11px]"><summary class="cursor-pointer text-stone-600 select-none">가정·출처 보기</summary><ul class="mt-1.5 space-y-1 leading-relaxed text-stone-700">' + asm + '</ul>' +
+          ((res.notes || []).length ? '<ul class="mt-1.5 space-y-0.5 text-stone-500 list-disc pl-4">' + res.notes.map((n) => '<li>' + escHtml(n) + '</li>').join('') + '</ul>' : '') + '</details>' +
+      '</div>';
+    }
+
     function renderDetailExtras(ex) {
       document.getElementById('detail-filings').innerHTML = (ex.filings && ex.filings.length)
         ? ex.filings.map((f) => '<li class="py-2 first:pt-0 last:pb-0 flex justify-between gap-2"><a href="' + safeUrl(f.url) + '" target="_blank" rel="noopener noreferrer" class="text-stone-800 hover:text-blue-700 underline decoration-stone-300 underline-offset-2">' + escHtml(f.title) + '</a><span class="text-stone-400 shrink-0 tnum">' + escHtml(f.date) + '</span></li>').join('')
@@ -1213,7 +1303,7 @@
           if (state.detailKey !== m + ':' + c) return;
           const note = document.getElementById('detail-live-note');
           if (r && r.ok) {
-            if (isNum(r.price)) state.livePriceCache[m + ':' + c] = r.price;
+            if (isNum(r.price)) { state.livePriceCache[m + ':' + c] = r.price; renderValBand(null); }
             note.innerHTML = '<span class="inline-block w-1.5 h-1.5 rounded-full bg-blue-600 mr-1 align-middle"></span>실시간 주가 <strong>' + fmtPrice(m, r.price) + '</strong> · 실시간 PER <strong>' + fmtFix(r.per_live, 1, '배') + '</strong> · 실시간 PBR <strong>' + fmtFix(r.pbr_live, 2, '배') + '</strong> (' + escHtml(r.tradetime || r.refreshedAt) + ' 기준 추정)';
             note.classList.remove('hidden');
             if (!isAuto) { showToast('✓ 실시간 현재가·PER·PBR을 갱신했어요'); renderDetail(); }
@@ -1583,34 +1673,10 @@
       const held = (DATA.holdings || []).find((h) => h.key === state.detailKey);
       const watchedObj = (DATA.watchlist || []).find((w) => w.key === state.detailKey);
       const val = (DATA.valuations || {})[state.detailKey];
-      const curPx = (held && isNum(held.price)) ? held.price : (isNum(state.livePriceCache[state.detailKey]) ? state.livePriceCache[state.detailKey] : null);
-      let valHtml = '<div class="space-y-1"><div class="font-semibold text-stone-800">시나리오별 가격밴드 (내재가치)</div><p class="text-[11px] text-stone-500">시트 <code>valuation</code> 탭에 보수(low)·기본(base)·낙관(high) 기준값을 넣으면 시나리오별 괴리율과 구간 바가 표시돼요.</p></div>';
-      if (val) {
-        const gapStr = (v) => (isNum(curPx) && isNum(v) && curPx > 0) ? (((v - curPx) / curPx) * 100) : null;
-        const scCard = (title, v, cls) => {
-          const g = gapStr(v);
-          const gTxt = g === null ? '' : ('<div class="text-[10px] tnum ' + (g >= 0 ? 'text-[#157347]' : 'text-[#c02626]') + '">현재가 대비 ' + (g >= 0 ? '+' : '') + g.toFixed(1) + '%</div>');
-          return '<div class="rounded-lg border p-2.5 ' + cls + '"><div class="text-[10px] opacity-80">' + title + '</div><div class="text-sm font-semibold tnum mt-0.5">' + (isNum(v) ? fmtPrice(s.market, v) : '—') + '</div>' + gTxt + '</div>';
-        };
-        let bandBar = '';
-        if (isNum(val.low_value) && isNum(val.high_value) && val.high_value > val.low_value && isNum(curPx)) {
-          const pos = Math.max(0, Math.min(100, ((curPx - val.low_value) / (val.high_value - val.low_value)) * 100));
-          const zone = curPx <= val.low_value ? '보수 하단 이하' : (isNum(val.base_value) && curPx <= val.base_value ? '보수 ~ 기본 구간' : (curPx <= val.high_value ? '기본 ~ 낙관 구간' : '낙관 상단 초과'));
-          bandBar = '<div class="space-y-1.5 pt-1"><div class="flex justify-between text-[11px]"><span class="text-stone-600">현재가 위치: <strong class="text-stone-900">' + zone + '</strong></span><span class="tnum text-stone-500">현재 ' + fmtPrice(s.market, curPx) + '</span></div>' +
-            '<div class="relative h-2.5 rounded-full overflow-hidden flex"><div class="h-full bg-[#bbf7d0]" style="width:33%"></div><div class="h-full bg-[#dbeafe]" style="width:34%"></div><div class="h-full bg-[#fed7aa]" style="width:33%"></div><span class="absolute top-0 bottom-0 w-1.5 bg-stone-900 rounded-full" style="left:calc(' + pos.toFixed(0) + '% - 3px)"></span></div>' +
-            '<div class="flex justify-between text-[10px] text-stone-400"><span>보수</span><span>기본</span><span>낙관</span></div></div>';
-        }
-        valHtml =
-          '<div class="space-y-2.5">' +
-            '<div class="flex items-baseline justify-between gap-2"><span class="font-semibold text-stone-800">시나리오별 가격밴드 (' + escHtml(val.method || '내재가치') + ')</span><span class="text-[10px] text-stone-400">' + escHtml(val.as_of || '') + '</span></div>' +
-            '<div class="grid grid-cols-3 gap-2">' +
-              scCard('보수 (하단)', val.low_value, 'bg-[#eef7f1]/70 border-[#bde2cb] text-[#14532d]') +
-              scCard('기본 (기준)', val.base_value, 'bg-[#eff6ff]/70 border-[#bfdbfe] text-[#1e3a8a]') +
-              scCard('낙관 (상단)', val.high_value, 'bg-[#fff6e6]/70 border-[#f3d9a4] text-[#7c4300]') +
-            '</div>' + bandBar +
-            (val.note ? '<p class="text-[11px] text-stone-500">' + escHtml(val.note) + '</p>' : '') +
-          '</div>';
-      }
+      // v0.8.9j: 자동 가격밴드(지침 B7 방식) — 상세를 열면 계산해 이 칸에 표시. 시트 valuation 직접 입력은 있으면 아래 한 줄로만 함께 보여 줌
+      const manualLine = val ? ('<p class="text-[11px] text-stone-500 pt-1">시트 <code>valuation</code>에 적은 내 기준값: 보수 ' + (isNum(val.low_value) ? fmtPrice(s.market, val.low_value) : '—') +
+        ' · 기본 ' + (isNum(val.base_value) ? fmtPrice(s.market, val.base_value) : '—') + ' · 낙관 ' + (isNum(val.high_value) ? fmtPrice(s.market, val.high_value) : '—') + (val.as_of ? ' (' + escHtml(val.as_of) + ')' : '') + '</p>') : '';
+      let valHtml = '<div id="val-auto" data-key="' + escHtml(state.detailKey) + '"></div>' + manualLine;
       const mkBand = (lbl, nowTxt, pct01) => {
         if (!isNum(pct01)) return '';
         const p = Math.max(0, Math.min(100, Math.round(pct01 * 100)));
@@ -1623,6 +1689,7 @@
       const histPrefix = s.market === 'KR' ? '2020년 이후 연말값 대비 ' : '5년 ';
       const histBands = [mkBand(histPrefix + 'PER 위치', fmtFix(s.per_now, 1, '배'), s.per_pct), mkBand(histPrefix + 'PBR 위치', fmtFix(s.pbr_now, 2, '배'), s.pbr_pct)].filter(Boolean).join('');
       document.getElementById('detail-val-box').innerHTML = valHtml + (histBands ? '<div class="pt-3 border-t border-[#e5e4de] space-y-3">' + histBands + '</div>' : '');
+      renderValBand(s);
 
       // ② AI 정성 분석 뷰 (+ 저장본 없을 때 0.6초 디바운스 자동 간략 분석)
       const existingQual = (DATA.quals || {})[state.detailKey] || null;

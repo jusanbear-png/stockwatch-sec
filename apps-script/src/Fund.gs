@@ -70,8 +70,14 @@ var FLib = (function () {
     eq: { sj: ['BS'], ids: ['ifrs-full_Equity'], re: /^자본총계$/ },
     cash: { sj: ['BS'], ids: ['ifrs-full_CashAndCashEquivalents'], re: /^현금및현금성자산$/ },
     assets: { sj: ['BS'], ids: ['ifrs-full_Assets'], re: /^자산총계$/ },   // v0.8.9i: ROA(레버리지 ROE 점검, 엉드루 R011)
-    cfo: { sj: ['CF'], ids: ['ifrs-full_CashFlowsFromUsedInOperatingActivities'], re: /^영업활동.*현금흐름$/ }
+    cfo: { sj: ['CF'], ids: ['ifrs-full_CashFlowsFromUsedInOperatingActivities'], re: /^영업활동.*현금흐름$/ },
+    // v0.8.9j: 자동 가격밴드(B7) 재료 — 영업 세율(법인세 ÷ 세전이익)·단기금융상품(현금성 비영업자산)
+    tax: { sj: ['IS', 'CIS'], ids: ['ifrs-full_IncomeTaxExpenseContinuingOperations'], re: /^(법인세비용|법인세수익|법인세비용수익|법인세등|법인세비용\/수익)$/ },
+    pretax: { sj: ['IS', 'CIS'], ids: ['ifrs-full_ProfitLossBeforeTax'], re: /^(법인세비용차감전|법인세차감전)(계속영업)?(순이익|순손익|순손실|이익|손익|손실|계속영업이익|계속사업이익)$/ },
+    sti: { sj: ['BS'], ids: [], re: /^(단기금융상품|단기투자자산)$/ }
   };
+  // v0.8.9j: ITEMS에 새로 넣은 값만 있는 기간을 "자료 있음"으로 세지 않게 한다(기존 수집 동작 보존)
+  var VAL_ONLY_KEYS = ['debt', 'div', 'bb', 'tax', 'pretax', 'sti', 'capex', 'intang', 'intpaid'];
 
   function pick(list, def) {
     var rows = list.filter(function (r) { return def.sj.indexOf(r.sj_div) >= 0; });
@@ -129,19 +135,32 @@ var FLib = (function () {
   function daRows(list) {
     return list.filter(function (r) { var n = normName(r.account_nm); return r.sj_div === 'CF' && /(감가상각비|상각비)$/.test(n) && !/환입/.test(n); });
   }
+  // v0.8.9j: 설비투자(유형자산 취득)·무형자산 취득·이자 지급(현금흐름표 본문 줄, 부호와 상관없이 크기)
+  function capexRows(list) {
+    return list.filter(function (r) { var n = normName(r.account_nm); return r.sj_div === 'CF' && /^유형자산의?취득(액)?$/.test(n); });
+  }
+  function intangRows(list) {
+    return list.filter(function (r) { var n = normName(r.account_nm); return r.sj_div === 'CF' && /^무형자산의?취득(액)?$/.test(n); });
+  }
+  function intPaidRows(list) {
+    return list.filter(function (r) { var n = normName(r.account_nm); return r.sj_div === 'CF' && /^(이자의?지급|이자지급액|이자비용의?지급)$/.test(n); });
+  }
 
   /** DART 전체 재무제표 응답 1개에서 한 기간의 값을 꺼낸다. */
   function periodValues(list, kind, which) {
     var o = {};
     Object.keys(ITEMS).forEach(function (k) { o[k] = amount(pick(list, ITEMS[k]), kind, which); });
     var bsWhich = (kind === 'quarter') ? (which === 'cur' ? 'cur' : null) : which;
-    if (bsWhich === null) { o.eq_parent = null; o.eq = null; o.cash = null; o.assets = null; }
+    if (bsWhich === null) { o.eq_parent = null; o.eq = null; o.cash = null; o.assets = null; o.sti = null; }
     var d = debtRows(list);
     o.debt = bsWhich === null ? null : (d.length ? sumLines(d, kind, bsWhich, true).value : (o.eq !== null || o.eq_parent !== null ? 0 : null));
     o.div = sumLines(divRows(list), kind, which, true).value;
     o.bb = sumLines(buybackRows(list), kind, which, true).value;
     var da = daRows(list);
     o.da = da.length ? sumLines(da, kind, which, true).value : null;
+    o.capex = sumLines(capexRows(list), kind, which, true).value;
+    o.intang = sumLines(intangRows(list), kind, which, true).value;
+    o.intpaid = sumLines(intPaidRows(list), kind, which, true).value;
     // 현금흐름표가 응답에 있는데 배당·자사주 줄이 없으면 "본문에 없음 = 0"으로 본다
     var hasCF = list.some(function (r) { return r.sj_div === 'CF'; });
     if (hasCF && o.cfo !== null) { if (o.div === null) o.div = 0; if (o.bb === null) o.bb = 0; }
@@ -176,7 +195,7 @@ var FLib = (function () {
       var list = raw.annual[Y]; if (!list || !list.length) return;
       [['cur', Y], ['prev', Y - 1], ['prev2', Y - 2]].forEach(function (p) {
         var v = periodValues(list, 'annual', p[0]);
-        if (!Object.keys(v).some(function (k) { return v[k] !== null && k !== 'debt' && k !== 'div' && k !== 'bb'; })) return;
+        if (!Object.keys(v).some(function (k) { return v[k] !== null && VAL_ONLY_KEYS.indexOf(k) < 0; })) return;
         if (!fy[p[1]]) { fy[p[1]] = v; return; }
         Object.keys(v).forEach(function (k) { if (fy[p[1]][k] === null && v[k] !== null) fy[p[1]][k] = v[k]; });   // 빈 칸만 오래된 보고서로 채움
       });
@@ -185,7 +204,7 @@ var FLib = (function () {
       var list = raw.quarter[Y]; if (!list || !list.length) return;
       if (!cum[Y]) cum[Y] = periodValues(list, 'quarter', 'cur');
       if (!cum[Y - 1]) cum[Y - 1] = periodValues(list, 'quarter', 'prev');
-      if (bs === null) { var c = periodValues(list, 'quarter', 'cur'); bs = { eq_parent: c.eq_parent, eq: c.eq, cash: c.cash, debt: c.debt, assets: c.assets, year: Y }; }
+      if (bs === null) { var c = periodValues(list, 'quarter', 'cur'); bs = { eq_parent: c.eq_parent, eq: c.eq, cash: c.cash, debt: c.debt, assets: c.assets, sti: c.sti, year: Y }; }
     });
     var tsk = {};
     Object.keys(raw.tsk || {}).forEach(function (Y) { tsk[Y] = cancelRatio(raw.tsk[Y]); });
@@ -518,7 +537,34 @@ var FLib = (function () {
 
   function mean(a) { return a.length ? a.reduce(function (s, v) { return s + v; }, 0) / a.length : null; }
 
+  /**
+   * v0.8.9j: 자동 가격밴드(B7) 재료 — buildCompany 결과 c를 한·미 공통 모양으로 정리한다(금액은 원 단위 그대로, 모르면 null).
+   * 미국 sec_scores.py val_inputs()와 같은 키를 쓴다.
+   */
+  function valInputs(c, A) {
+    var cons = c.fs === 'CFS';
+    var fyv = function (Y, k) { var v = c.fy[Y] ? c.fy[Y][k] : null; return v === undefined ? null : v; };
+    var bs = c.bs || { eq_parent: fyv(A, 'eq_parent'), eq: fyv(A, 'eq'), cash: fyv(A, 'cash'), debt: fyv(A, 'debt'), sti: fyv(A, 'sti') };
+    var capex = ttm(c, A, 'capex'), intang = ttm(c, A, 'intang');
+    var yrs5 = [A, A - 1, A - 2, A - 3, A - 4], yrs3 = [A, A - 1, A - 2];
+    var nci = null;
+    if (cons && bs.eq !== null && bs.eq !== undefined && bs.eq_parent !== null && bs.eq_parent !== undefined) nci = Math.max(0, bs.eq - bs.eq_parent);
+    else if (!cons) nci = 0;
+    return {
+      v: 1, cur: 'KRW', fs: c.fs,
+      rev_ttm: ttm(c, A, 'rev'), oi_ttm: ttm(c, A, 'oi'), da_ttm: ttm(c, A, 'da'),
+      capex_ttm: capex === null ? null : capex + (intang || 0),
+      int_ttm: ttm(c, A, 'intpaid'),
+      rev_a: yrs5.map(function (Y) { return fyv(Y, 'rev'); }), oi_a: yrs5.map(function (Y) { return fyv(Y, 'oi'); }),
+      tax_a: yrs3.map(function (Y) { return fyv(Y, 'tax'); }), pretax_a: yrs3.map(function (Y) { return fyv(Y, 'pretax'); }),
+      years: yrs5,
+      cash: bs.cash === undefined ? null : bs.cash, sti: bs.sti === undefined ? null : bs.sti,
+      debt: bs.debt === undefined ? null : bs.debt, nci: nci
+    };
+  }
+
   return {
+    valInputs: valInputs,
     num: num, normName: normName, pick: pick, ITEMS: ITEMS, periodValues: periodValues, cancelRatio: cancelRatio,
     buildCompany: buildCompany, ttm: ttm, lowPct: lowPct, metrics: metrics, judgeGeneral: judgeGeneral,
     judgeFinancial: judgeFinancial, scoreContinuous: scoreContinuous, judgeValue: judgeValue, scoreValue: scoreValue, flagsOf: flagsOf, scoreFinancialContinuous: scoreFinancialContinuous, majorSectorKR: majorSectorKR, median: median, total: total, fillNA: fillNA, CATS: CATS, isFinancialKR: isFinancialKR,
@@ -1230,6 +1276,24 @@ function importUS_() {
     sh.setFrozenRows(1);
     out.push(p[1] + ' ' + (rows.length - 1) + '행');
   });
+  // v0.8.9j: 자동 가격밴드 재료(us_valinputs.csv → val_inputs_us). 아직 GitHub에 없으면 건너뜀(점수 가져오기는 그대로 성공)
+  try {
+    var vr = UrlFetchApp.fetch(base + 'us_valinputs.csv?t=' + Date.now(), { muteHttpExceptions: true });
+    if (vr.getResponseCode() === 200) {
+      var vrows = Utilities.parseCsv(vr.getContentText('UTF-8'));
+      if (vrows.length >= 2) {
+        var vw = vrows[0].length;
+        vrows = vrows.map(function (r) { while (r.length < vw) r.push(''); return r.slice(0, vw); });
+        var vss = ss_(), vsh = vss.getSheetByName('val_inputs_us') || vss.insertSheet('val_inputs_us');
+        vsh.clearContents();
+        vsh.getRange(1, 1, vrows.length, 3).setNumberFormat('@');
+        vsh.getRange(1, 1, vrows.length, vw).setValues(vrows);
+        vsh.getRange(1, 1, 1, vw).setFontWeight('bold');
+        vsh.setFrozenRows(1);
+        out.push('val_inputs_us ' + (vrows.length - 1) + '행');
+      }
+    }
+  } catch (e) { out.push('가치 재료 건너뜀(' + String(e.message || e).slice(0, 60) + ')'); }
   var line = '미국 점수 ' + (st.as_of || '?') + ' 기준 · 순위 ' + (st.ranked === undefined ? '?' : st.ranked) + ' · ' + out.join(', ');
   log_('importUS', 'OK', line);
   return line;

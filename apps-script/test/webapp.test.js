@@ -191,7 +191,7 @@ main.getSheetByName('scores').getRange(2, 1, 1, 61).setValues([[
 t('doGet: Dashboard.html·버전 제목·모바일 viewport 메타 태그 반환', () => {
   vm.runInContext('doGet()', ctx);
   assert.strictEqual(lastHtmlOut.file, 'Dashboard');
-  assert.ok(/0\.8\.9/.test(lastHtmlOut.title), lastHtmlOut.title);
+  assert.ok(/0\.9\.0/.test(lastHtmlOut.title), lastHtmlOut.title);
   assert.ok(/width=device-width/.test(lastHtmlOut.meta.viewport || ''), '모바일 viewport 필수');
 });
 

@@ -79,7 +79,7 @@ let ok = 0; const check = (c, m) => { assert.ok(c, m); ok++; };
 run('setup()');
 check(files.HIST && files.HIST.getSheetByName('prices_daily'), '이력 파일 생성');
 check(!main.getSheetByName('Sheet1'), '빈 기본 시트 삭제');
-check(tab('settings').length === 38, '기본 설정값 37개(v0.8.9f ENTRY_ALERT_HELD) + 머리글: ' + tab('settings').length);
+check(tab('settings').length === 39, '기본 설정값 38개(v0.9.0 APPROACH_ATR) + 머리글: ' + tab('settings').length);
 run('setup()');   // 두 번 실행해도 설정이 중복되지 않아야 함
 check(tab('settings').filter(r => r[0] === 'COOLDOWN_DAYS').length === 1, 'setup 재실행 시 설정 중복 없음');
 // 아래 예전 흐름(보유+관심 종목의 진입 관측 메일)을 그대로 시험하려고 v0.8.9f 설정을 켠다. 기본값(FALSE)은 scenarios.test.js에서 시험.
@@ -116,17 +116,19 @@ GF['KRX:005930'] = { price: lastClose + 500, high52: lastClose + 600, volumeavg:
 run('dailyKR()');
 let alerts = tab('alerts_log').slice(1).filter(r => r[0]);
 check(histRows().length === 301, '오늘 가격 1행 추가');
-check(alerts.some(r => r[3] === 'ENTRY' && r[2] === '005930'), '진입 조건 관측 알림: ' + JSON.stringify(alerts));
+check(!alerts.some(r => r[3] === 'ENTRY' && r[2] === '005930'), 'v0.9.0 보유 종목은 진입 관측 알림 없음(관심 종목만 · ENTRY_ALERT_HELD 무시): ' + JSON.stringify(alerts));
 run('dailyKR()');
 alerts = tab('alerts_log').slice(1).filter(r => r[0]);
-check(alerts.filter(r => r[3] === 'ENTRY').length === 1, '같은 날 재실행해도 알림 1건');
+check(alerts.filter(r => r[3] === 'STOP_FIRST_REACHED').length === 1 && mails.length === 1, 'v0.9.0 같은 날 재실행해도 첫 도달 알림·메일 1건: ' + mails.length);
 check(histRows().length === 301, '같은 날 재실행해도 이력 1행');
 const st = tab('rule_state').slice(1).find(r => r[0] === 'KR:005930');
 check(st && st[1] === 'holding' && st[2] === true, '보유 상태 + 진입 조건 기록: ' + JSON.stringify(st));
 
 // 5) 휴장일: 시세 시각이 어제면 저장·판정 보류
 NOW = Date.parse('2026-11-30T07:20:00Z');   // 월요일인데 시세는 금요일 것
-run('dailyKR()');
+let holidayErr = '';
+try { run('dailyKR()'); } catch (e) { holidayErr = String(e.message || e); }
+check(/시세가 전부/.test(holidayErr), 'v0.9.0 휴장일 목록에 없는 평일 시세 정지(보유 있음) → 실행 실패(구글 기본 실패 메일): ' + holidayErr);
 check(histRows().length === 301, '휴장일(시세 날짜 다름) 저장 안 함');
 
 // 6) 한국 가치형 손절: 금요일 장 마감 판정에서 종가 ≤ 손절가 → 메일(기술적 판단 + 가치 참고)
@@ -135,10 +137,9 @@ check(krMail && /손절 조건 충족 · 가치형/.test(krMail.b), '가치형 �
 check(/기준값 80000 KRW/.test(krMail.b) && /기대값 아님/.test(krMail.b), '가치 참고 줄');
 check(!/진입 조건 관측/.test(krMail.b), 'v0.7: 긴급 메일에는 진입 관측을 섞지 않음');
 check(krMail.s.indexOf('[긴급] 종목감시 · [손절 조건 충족') === 0, 'v0.8.9f: 제목 앞에 [긴급] 종목감시: ' + krMail.s);
-check(mails.some(m => m !== krMail && /진입 조건 관측/.test(m.s + m.b)), 'v0.7: 진입 관측은 일반 메일로 따로');
+check(/한 번만 와요/.test(krMail.b), 'v0.9.0 최초 1회 안내 문장');
 const mailsAfterKR = mails.length;
-check(mailsAfterKR === 3, '메일 3통(긴급 1 + 일반 1 + v0.7.4 평일 시세 전부 예전 날짜 확인 1): ' + mails.length);
-check(mails.some(m => m.s.indexOf('[확인] 종목감시 · KR') === 0), 'v0.7.4: 휴장일 목록에 없는 평일 시세 정지 → 확인 메일');
+check(mailsAfterKR === 1, 'v0.9.0 메일 1통(첫 도달만 · 보유 종목 진입 관측 없음 · 시세 정지는 메일 대신 실행 실패): ' + mails.length);
 
 // 7) 미국 추세형: 뉴욕 월 16:40 판정 → 기술적 판단만
 NOW = Date.parse('2026-11-30T21:40:00Z');
@@ -151,13 +152,14 @@ check(!alerts.some(r => r[3] === 'ENTRY' && r[2] === 'AAPL'), '보유만 한 종
 // 다음 날 회복해도 미실행 확인 메일
 NOW = Date.parse('2026-12-01T21:40:00Z');
 GF['NASDAQ:AAPL'].price = 155; GF['NASDAQ:AAPL'].tradetime = new FakeDate(NOW - 1800000);
+const nUS = mails.length;
 run('dailyUS()');
-check(/손절 미실행 확인/.test(mails[mails.length - 1].s) && /그대로/.test(mails[mails.length - 1].b), '회복해도 미실행 확인');
+check(mails.length === nUS && tab('alerts_log').slice(1).some(r => r[3] === 'STOP_REMINDER' && r[2] === 'AAPL' && r[5] === 'screen'), 'v0.9.0 회복해도 미실행 확인은 화면 기록만(메일 없음)');
 // 손절가를 사후에 내리면 변경 감지
 main.getSheetByName('holdings').getRange(2, 8).setValue(140);
 NOW = Date.parse('2026-12-02T21:40:00Z'); GF['NASDAQ:AAPL'].tradetime = new FakeDate(NOW - 1800000);
 run('dailyUS()');
-check(/손절가 변경 감지/.test(mails[mails.length - 1].s), '사후 손절가 변경 감지');
+check(mails.length === nUS && tab('alerts_log').slice(1).some(r => r[3] === 'STOP_STOP_CHANGED' && r[2] === 'AAPL'), 'v0.9.0 사후 손절가 변경 감지는 화면 기록만');
 const n1 = mails.length;
 NOW = Date.parse('2026-12-03T21:40:00Z'); GF['NASDAQ:AAPL'].tradetime = new FakeDate(NOW - 1800000);
 run('dailyUS()');
@@ -184,11 +186,11 @@ check(tg.length === 5 && tg[0].tz === 'Asia/Seoul' && tg[1].tz === 'America/New_
 NOW = Date.parse('2026-12-06T23:20:00Z');   // 한국 월요일 08:20
 const before = mails.length;
 run('weeklyHeartbeat()');
-const hb = mails[mails.length - 1];
-check(mails.length === before + 1 && /주간 정상 작동 보고 — 정상/.test(hb.s), '주간 메일: ' + hb.s);
-check(/daily_US: 성공/.test(hb.b) && /보유 1종목/.test(hb.b), '주간 메일 본문: ' + hb.b.replace(/\n/g, ' | '));
+const hbLog = tab('run_log').slice(1).filter(r => r[1] === 'weeklyHeartbeat').pop() || [];
+check(mails.length === before, 'v0.9.0 주간 보고 메일 없음');
+check(/daily_US: 성공/.test(String(hbLog[3])) && /보유 1종목/.test(String(hbLog[3])), 'v0.9.0 주간 점검 내용은 실행 기록에: ' + hbLog[3]);
 
-const errors = tab('run_log').slice(1).filter(r => r[2] === 'ERROR');
+const errors = tab('run_log').slice(1).filter(r => r[2] === 'ERROR' && !/시세가 전부/.test(String(r[3])));
 check(errors.length === 0, 'run_log 오류 없음: ' + JSON.stringify(errors));
 console.log(ok + ' checks passed');
 
@@ -225,16 +227,18 @@ console.log('v0.3.2 checks passed');
   check(tab('backfill_inbox').slice(1).every(r => r.every(v => v === '')), 'inbox 비움');
   check(hrow[7] === 118, '손절가 자동 상향 100 → 118: ' + hrow[7]);
   check(/손절 자동 상향/.test(hrow[12]) && /ATR22\(4\)/.test(hrow[12]), '근거 메모: ' + hrow[12]);
-  check(mails.length === m0 + 1 && /\[손절가 상향\] Microsoft 100 → 118/.test(mails[mails.length - 1].s), '상향 알림 메일: ' + (mails[mails.length - 1] || {}).s);
+  check(mails.length === m0, 'v0.9.0 손절가 상향은 메일 없음(화면 기록만): ' + mails.length);
   check(tab('alerts_log').slice(1).some(r => r[3] === 'STOP_RAISED' && r[2] === 'MSFT'), 'alerts_log에 STOP_RAISED');
   run('dailyUS()');
-  check(tab('holdings')[3][7] === 118 && mails.length === m0 + 1, '같은 날 재실행 시 추가 상향·메일 없음');
+  check(tab('holdings')[3][7] === 118 && mails.length === m0, '같은 날 재실행 시 추가 상향·메일 없음');
   // 다음 날 하락 → 손절가는 내려가지 않음
   let nd2 = nd + 86400000; while ([0, 6].includes(new RealDate(nd2).getUTCDay())) nd2 += 86400000;
   NOW = RealDate.parse(new RealDate(nd2).toISOString().slice(0, 10) + 'T21:40:00Z');
   Object.assign(GF['NASDAQ:MSFT'], { price: 120, high: 125, low: 119, tradetime: new FakeDate(NOW - 1800000) });
   run('dailyUS()');
   check(tab('holdings')[3][7] === 118, '하락해도 손절가 유지(내리지 않음)');
+  const apm = mails.slice(m0);
+  check(apm.length === 1 && apm[0].s.indexOf('[확인] 종목감시 · [손절선 접근 · 추세형] Microsoft') === 0, 'v0.9.0 종가 120 ≤ 손절가 118 + 1×ATR → 손절선 접근 첫 메일([확인]): ' + apm.map(m => m.s));
   // 설정으로 끄기
   const setRow = tab('settings').findIndex(r => r[0] === 'STOP_AUTO_RAISE');
   main.getSheetByName('settings').getRange(setRow + 1, 2).setValue('FALSE');
@@ -243,6 +247,7 @@ console.log('v0.3.2 checks passed');
   Object.assign(GF['NASDAQ:MSFT'], { price: 200, high: 202, low: 198, tradetime: new FakeDate(NOW - 1800000) });
   run('dailyUS()');
   check(tab('holdings')[3][7] === 118, 'STOP_AUTO_RAISE=FALSE면 상향 안 함');
+  check(mails.slice(m0).length === 1, 'v0.9.0 접근이 풀려도 바로 다시 메일 없음');
   main.getSheetByName('settings').getRange(setRow + 1, 2).setValue('TRUE');
 }
 // (b) 한국 빈 날짜 자동 채움: 어제 자료가 이력에 없으면 금융위원회 응답에서 더함(오늘 날짜 행은 무시)
@@ -265,7 +270,7 @@ console.log('v0.3.2 checks passed');
   const lastLog = tab('run_log').filter(r => r[1] === 'daily_KR').pop();
   check(lastLog[2] === 'OK' && /빈 날짜 채움 실패/.test(lastLog[3]), 'API 실패해도 판정 OK + 기록: ' + lastLog[3]);
 }
-const errors2 = tab('run_log').slice(1).filter(r => r[2] === 'ERROR');
+const errors2 = tab('run_log').slice(1).filter(r => r[2] === 'ERROR' && !/시세가 전부/.test(String(r[3])));   // v0.9.0 예상된 휴장일 실행 실패 제외
 check(errors2.length === 0, 'v0.4 run_log 오류 없음: ' + JSON.stringify(errors2));
 
 // v0.8.9: 분기 재무 자동 수집 판단 — run_log ts가 날짜(Date)로 읽혀도 비교돼야 함

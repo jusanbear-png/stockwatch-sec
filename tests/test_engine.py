@@ -54,9 +54,17 @@ class ValInputsUS(unittest.TestCase):
         self.assertIsNotNone(v['oi_ttm'])
     def test_financial_and_share_mismatch(self):
         self.assertEqual(S.val_inputs({}, {}, '6021', True), {'v': 1, 'fin': True})
-        cf = self.cf(); m = S.company_metrics(cf, {'price': 30, 'yearend': {}, 'months': 130}); m['val_note'] = 'x'
+        cf = self.cf(); m = S.company_metrics(cf, {'price': 30, 'yearend': {}, 'months': 130})
+        # v0.9.0: 가격(시가총액) 불일치 표시는 가치 재료 주식 수에 쓰지 않는다(가격 격벽)
+        m['val_note'] = 'x'
         v = S.val_inputs(cf, m, '3674', False)
-        self.assertIsNone(v['shares']); self.assertTrue(v['shares_note'])
+        self.assertEqual(v['shares'], None if not m.get('shares_now') else round(m['shares_now']))
+        # 공시 주식 수가 가중평균의 1.5배를 넘게 다르면 보류 + 사유
+        m2 = dict(m, shares_now=1000.0, shares_wavg_last=3000.0, shares_src='dei+wavg', share_classes=1)
+        v2 = S.val_inputs(cf, m2, '3674', False)
+        self.assertIsNone(v2['shares']); self.assertTrue(v2['shares_note'])
+        # 종류주 여러 개면 합산 + 클래스 동등 가정 표시
+        self.assertIn('클래스 동등', S.val_shares(dict(m2, shares_now=2900.0, share_classes=2))[1])
 
 if __name__ == '__main__':
     unittest.main()

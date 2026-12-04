@@ -26,7 +26,7 @@ check(fd.holdings[0].price === 74900 && fd.holdings[0].buy_date === '2026-12-01'
 
 // S2 손절 충족 → 매도 마감 → 며칠 뒤 재매수: 예전 충족 상태로 "미실행 확인" 메일이 오면 안 됨
 setNow('2026-12-02T07:20:00Z'); gf('KRX:005930', 69000); run('dailyKR()');
-check(mails.some(m => /손절 조건 충족/.test(m.s)), 'S2 충족 메일');
+check(mails.some(m => /손절 조건 충족/.test(m.s)), 'S2 도달 메일(접근 최초 1회 · 이력 짧으면 도달만)');
 check(call('closeHoldingRow', 'KR', '005930', '2026-12-02', 68500).ok, 'S2 매도 마감');
 check(st('KR:005930')[6] === '', 'S2 매도 마감 때 충족 상태 지움');
 setNow('2026-12-07T07:20:00Z'); gf('KRX:005930', 76000);
@@ -110,9 +110,33 @@ check(!/const s = findScore\(state\.detailKey\) \|\| \(\(DATA\.scoresKR/.test(da
   run('dailyKR()');
   check(ent() === e0, 'S13 보유 중이면 진입 관측 알림 생략(ENTRY_ALERT_HELD 기본 FALSE)');
   check(mails.filter(m => /^\[(긴급|확인|기록)\] 종목감시 · /.test(m.s)).length === mails.filter(m => /종목감시/.test(m.s)).length, 'S13 모든 제목이 등급+종목감시로 시작');
-  check(mails.some(m => m.s.indexOf('[긴급] 종목감시 · [손절 조건 충족') === 0), 'S13 손절 충족은 [긴급]');
+  check(mails.some(m => m.s.indexOf('[긴급] 종목감시 · [손절 조건 충족') === 0), 'S13 손절 도달(첫 메일)은 [긴급]');
   check(!mails.some(m => /^\[긴급\]/.test(m.s) && /손절가 상향/.test(m.s)), 'S13 손절가 상향은 [긴급] 아님');
   check(!mails.some(m => /\[긴급 손절\]/.test(m.s)), 'S13 옛 [긴급 손절] 제목 없음');
+}
+
+// S14 v0.9.0 메일 2종: 손절선 접근 최초 1회 · 5거래일 꺼진 뒤 재알림 · 한국 기업행위 의심이면 접근 메일 없음 · 화면 기록
+{
+  const setS = (k, v) => { const i = tab('settings').findIndex(r => r[0] === k); main.getSheetByName('settings').getRange(i + 1, 2).setValue(v); };
+  setS('STOP_AUTO_RAISE', 'FALSE');
+  const stopNow = () => Number(tab('holdings').find(r => String(r[2]).padStart(6, '0') === '005930' && r[9] === 'open')[7]);
+  const nextDays = days(12, '2026-12-23').filter(d => d > '2026-12-08');
+  let k = 0; const day = (px) => { setNow(nextDays[k++] + 'T07:20:00Z'); gf('KRX:005930', px); const m0 = mails.length; run('dailyKR()'); return mails.slice(m0); };
+  const sp = stopNow();
+  const d1 = day(Math.round(sp * 1.002));
+  check(d1.length === 1 && d1[0].s.indexOf('[확인] 종목감시 · [손절선 접근') === 0 && /한 번만 와요/.test(d1[0].b), 'S14 손절가 + ATR 안 첫 진입 → [확인] 접근 메일 1통: ' + d1.map(m => m.s));
+  check(day(Math.round(sp * 1.001)).length === 0, 'S14 다음 날 접근 지속 → 메일 없음');
+  check(day(sp - 100).length === 0, 'S14 접근 뒤 도달 → 메일 없음(화면만)');
+  check(tab('alerts_log').slice(1).some(r => r[3] === 'STOP_BREACH' && r[5] === 'screen'), 'S14 도달은 알림 기록(screen)');
+  run("resetStopState_('KR:005930')");   // 매도 기록 없이 계속 보유하는 경우를 흉내: 충족 상태만 지움(접근 상태도 함께 지워지므로 아래에서 다시 쌓음)
+  day(Math.round(sp * 1.002));          // 접근 상태 다시 켜짐(첫 메일)
+  for (let i = 0; i < 5; i++) day(Math.round(sp * 1.3));   // 5거래일 접근 꺼짐
+  const d7 = day(Math.round(sp * 1.002));
+  check(d7.length === 1 && /손절선 접근/.test(d7[0].s), 'S14 5거래일 꺼졌다가 다시 접근 → 한 번 더: ' + d7.map(m => m.s));
+  const before = tab('alerts_log').length;
+  const d8 = day(Math.round(sp * 1.002 * 0.6));   // 전일 대비 −40% → 가격제한폭(30%) 초과 = 기업행위 의심
+  check(d8.length === 0 && tab('alerts_log').slice(before).some(r => r[3] === 'ACTION_SUSPECT' && r[5] === 'screen'), 'S14 한국 기업행위 의심 → 접근·도달 메일 없이 화면 기록만');
+  setS('STOP_AUTO_RAISE', 'TRUE');
 }
 
 console.log('scenarios ' + h.ok() + ' passed, ' + findings.length + ' failed');

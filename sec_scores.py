@@ -343,6 +343,30 @@ def shares_series(cf):
         out[e] = sum(sorted(set(vals)))
     return out
 
+def share_class_count(cf):
+    """dei 최신 날짜·제출의 서로 다른 종류주 값 개수(합산 전). 없으면 0"""
+    try:
+        arr = cf['facts']['dei']['EntityCommonStockSharesOutstanding']['units']['shares']
+    except KeyError:
+        return 0
+    arr = [x for x in arr if x.get('form') in FORMS]
+    if not arr:
+        return 0
+    last = max((x['end'], x.get('accn') or '') for x in arr)
+    return len({x['val'] for x in arr if (x['end'], x.get('accn') or '') == last})
+
+def val_shares(m):
+    """v0.9.0 가치 재료 주식 수(지침 B6 · 가격 격벽): 가격·시가총액 대신 공시 주식 수와 가중평균 주식 수를 대조한다(0.67~1.5배 · 해석)."""
+    sn, wl = m.get('shares_now'), m.get('shares_wavg_last')
+    if not sn or sn <= 0:
+        return None, ''
+    if (m.get('shares_src') or '').startswith('wavg'):
+        return sn, ''
+    if wl and wl > 0 and not (0.67 <= sn / wl <= 1.5):
+        return None, '공시 주식 수와 가중평균 주식 수가 크게 달라(종류주 누락 가능) 주당가치는 보류했어요.'
+    note = '종류주 %d개 클래스를 같은 몫으로 보고 주식 수를 합산했어요(클래스 동등 가정).' % m['share_classes'] if (m.get('share_classes') or 0) > 1 else ''
+    return sn, note
+
 def wavg_shares(cf):
     """us-gaap 가중평균 기본 주식 수 {끝날짜: 값}. 종류주가 여럿이라 dei 값이 빠진 회사(차원 붙은 값은 companyfacts에 없음)의 대용"""
     out = {}
@@ -433,6 +457,9 @@ def company_metrics(cf, px):
     if px and px.get('splits'):
         sh = normalize_shares(sh, px['splits'])
     m['shares_now'] = sh[max(sh)] if sh else None          # v0.8.9j 자동 가격밴드용(가격과 무관한 주식 수)
+    # v0.9.0 가치 재료용 주식 수 점검(가격 없이): 최신 공시 주식 수 vs 최근 가중평균 기본 주식 수. 종류주 수(같은 날짜 값 개수)
+    m['shares_wavg_last'] = wv[max(wv)] if wv else None
+    m['share_classes'] = share_class_count(cf)
     m['per_now'] = m['pbr_now'] = m['per_pct'] = m['pbr_pct'] = None
     m['mcap'] = None
     if px and px.get('price'):
@@ -766,7 +793,7 @@ def val_inputs(cf, m, sic, fin):
             oi_ttm = pt + abs(intp or 0)
             oi_a = [None if yr(D['pretax'], i) is None else yr(D['pretax'], i) + abs(yr(D['int'], i) or 0) for i in range(5)]
             oi_note = '영업이익 항목이 없어 세전이익 + 이자비용을 영업이익 대용으로 썼어요(영업외 손익이 섞일 수 있음).'
-    shares = None if m.get('val_note') else m.get('shares_now')       # 종류주 가격·주식 수 불일치면 주당가치 보류
+    shares, sh_note = val_shares(m)       # v0.9.0: 가격(시가총액) 대신 주식 수끼리 대조 — 가격 격벽
     return {
         'v': 1, 'cur': 'USD', 'sic': str(sic), 'period_end': m.get('period_end'), 'src': 'SEC companyfacts · ' + str(m.get('period_end') or ''),
         'rev_ttm': rnd(m.get('rev_ttm')), 'oi_ttm': rnd(oi_ttm), 'oi_note': oi_note, 'da_ttm': rnd(m.get('da_ttm')),
@@ -776,7 +803,7 @@ def val_inputs(cf, m, sic, fin):
         'cash': rnd(m.get('cash_now')), 'sti': rnd(sti), 'debt': rnd(m.get('debt_now')),
         'nci': 0 if nci is None else round(nci),          # 비지배지분 태그가 없으면 공시상 없음으로 봄(해석)
         'shares': None if not shares else round(shares),
-        'shares_note': '' if shares else ('종류주 가격·주식 수가 맞지 않아 주당가치는 보류했어요.' if m.get('val_note') else ''),
+        'shares_note': sh_note,
     }
 
 def main():

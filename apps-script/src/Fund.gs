@@ -1224,11 +1224,8 @@ function sendFundDoneMail_(st) {
   var to = getSetting_('ALERT_EMAIL', '') || Session.getEffectiveUser().getEmail();
   var top = readTable_('scores').filter(function (r) { return r.status === '순위'; }).slice(0, 10)
     .map(function (r, i) { return (i + 1) + '. ' + r.name + ' ' + r.total + '점 (판정 ' + r.judged + ')'; });
-  MailApp.sendEmail(to, MAIL_TAG_.record + '한국 재무 수집·점수 완료 — 순위 ' + (st.eligible || 0) + '개',
-    ['한국 1차 범위 재무 수집과 점수 계산이 끝났어요.', '',
-      '기준: ' + st.annualYear + '년 사업보고서' + (st.qYear ? ' + ' + st.qYear + '년 ' + FUND.REPORT_NAMES[st.qcode] : '') + ', 시가총액 기준일 ' + st.asOf,
-      '점수 ' + (st.scored || 0) + '개 중 순위 ' + (st.eligible || 0) + '개(나머지는 판정 부족·불가)', '실행 ' + st.runs + '회, DART 호출 약 ' + st.calls + '건', '',
-      '총점 상위 10(검증 전 · 참고용, 매수 추천 아님):'].concat(top).concat(['', 'scores 탭에서 조건별 1/0/N/A를 볼 수 있어요.']).join('\n'));
+  // v0.9.0: 메일 폐지(진입·손절선 접근 두 종류만) — 완료 기록은 run_log(대시보드 실행 기록)에 남긴다
+  log_('fundKR', 'OK', '한국 재무 수집·점수 완료 — 순위 ' + (st.eligible || 0) + '개' + (top.length ? ' · 상위 ' + top.slice(0, 3).join(' / ') : ''));
 }
 
 // ============================================================
@@ -1254,8 +1251,7 @@ function importUS_() {
   var fresh = ageDays === null ? '완료 시각 모름(GitHub 상태 확인 필요)' : (ageDays > 10 ? '[경고] ' + Math.floor(ageDays) + '일 전 계산 — GitHub Actions가 멈췄는지 확인' : Math.floor(ageDays) + '일 전 계산(정상)');
   PropertiesService.getScriptProperties().setProperty('US_FRESHNESS', fresh);
   if (ageDays === null || ageDays > 10) {
-    var to = getSetting_('ALERT_EMAIL', '') || Session.getEffectiveUser().getEmail();
-    MailApp.sendEmail(to, MAIL_TAG_.check + '미국 점수 갱신이 멈췄을 수 있어요', fresh + '\nGitHub 저장소 ' + repo + '의 Actions 탭에서 최근 실행을 확인해 주세요.');
+    log_('importUS', 'WARN', '미국 점수 갱신이 멈췄을 수 있어요 — ' + fresh + ' (GitHub 저장소 ' + repo + ' Actions 확인)');   // v0.9.0: 메일 대신 실행 기록(손절 판정과 무관)
   }
   var out = [];
   [['us_scores.csv', 'scores_us'], ['us_universe.csv', 'universe_us']].forEach(function (p) {

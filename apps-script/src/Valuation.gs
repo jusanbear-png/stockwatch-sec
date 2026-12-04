@@ -1,5 +1,5 @@
 /**
- * 종목감시 v0.8.9j — 자동 가격밴드(프로젝트 지침 가치 모듈 B1~B7 방식)
+ * 종목감시 v0.9.0 — 자동 가격밴드(프로젝트 지침 가치 모듈 B1~B7 방식 · 정의판 10 정합)
  *
  * 종목 상세를 열면 계산해서 "시나리오별 가격밴드" 칸에 보여 준다(시트 valuation 직접 입력은 선택 사항).
  *  - 모형: FCFF(영업가치 → 지분가치 → 주당가치). 계산식은 engine/B_engine.py(B_engine 1.0.0)를 그대로 옮긴 VEng.
@@ -142,6 +142,9 @@ var VAL_RISK = {
 
 /** Damodaran 2026-01 미국 업종 자료: [무차입 베타(현금 보정), 시가 D/E, 매출÷투하자본]. 한국에도 같은 업종 값을 쓴다(근거 약함). */
 var VAL_DMD_ASOF = 'Damodaran 미국 업종 자료 2026-01(베타·D/E·매출/투하자본)';
+// 지침 B5 사이클 산업 예시(메모리·반도체 장비·화학·해운·철강)를 업종표 이름으로 옮긴 목록(해석)
+var VAL_CYCLE = ['Semiconductor', 'Semiconductor Equip', 'Chemical (Basic)', 'Steel', 'Metals & Mining', 'Shipbuilding & Marine',
+  'Oil/Gas (Integrated)', 'Oil/Gas (Production and Exploration)', 'Oilfield Svcs/Equip.', 'Paper/Forest Products', 'Coal & Related Energy'];
 var VAL_DMD = {
   'Advertising': [1.01, 0.4020, 3.85], 'Aerospace/Defense': [0.87, 0.1556, 2.74], 'Air Transport': [0.76, 0.9117, 1.80],
   'Apparel': [0.79, 0.3129, 1.77], 'Auto & Truck': [1.31, 0.1970, 1.08], 'Auto Parts': [1.13, 0.4146, 2.39],
@@ -275,7 +278,7 @@ function valuationFromInputs_(vin, risk, indName, today) {
 
   // 성장: 최근 사업연도 매출 연평균 성장률에서 장기 성장률로 H년간 직선 수렴(자동 가정)
   var ra = (vin.rev_a || []).map(valNum_), g0 = null, gSrc = '';
-  [[3, '3년'], [2, '2년'], [1, '1년']].some(function (p) {
+  [[3, '3년'], [1, '1년']].some(function (p) {
     if (ra[0] > 0 && ra[p[0]] > 0) { g0 = Math.pow(ra[0] / ra[p[0]], 1 / p[0]) - 1; gSrc = '최근 ' + p[1] + ' 매출 연평균 성장률'; return true; }
     return false;
   });
@@ -295,6 +298,8 @@ function valuationFromInputs_(vin, risk, indName, today) {
   var eff = (nT && ps > 0) ? ts / ps : null, taxOp, taxSrc;
   if (eff !== null && eff >= 0.05 && eff <= 0.45) { taxOp = eff; taxSrc = '최근 ' + nT + '년 실효세율(법인세 ÷ 세전이익)'; }
   else { taxOp = risk.taxm; taxSrc = '법정 한계세율(실효세율 자료 없음 또는 5~45% 밖)'; }
+  // B2: 첫해 실효세율 → H년째 법정 한계세율로 직선 수렴(터미널은 마지막 해 = 한계세율)
+  var taxPath = []; for (var tt = 1; tt <= H; tt++) taxPath.push(H > 1 ? taxOp + (risk.taxm - taxOp) * (tt - 1) / (H - 1) : risk.taxm);
 
   // 할인율(B4): 업종 무차입 베타 → 업종 자본구조로 재레버리지, 시총 가중 아님
   var bu = D[0], de = D[1], s2c = D[2], taxm = risk.taxm;
@@ -305,6 +310,7 @@ function valuationFromInputs_(vin, risk, indName, today) {
     for (var q = 0; q < VAL_RATING.length; q++) if (cov >= VAL_RATING[q][0]) { rating = VAL_RATING[q][1]; spread = VAL_RATING[q][2]; break; }
   } else if (debt !== null && debt > 0) { rating = 'BBB(이자 자료 없음 → 가정)'; spread = 0.0111; notes.push('이자 지급액을 찾지 못해 차입 금리를 BBB 등급 가산 금리로 가정했어요.'); }
   else { rating = 'AAA(차입·이자 없음)'; spread = 0.0040; }
+  notes.push('공시 차입 금리는 가져오지 않아 합성 등급(이자보상배율 → 대형 기업 표)으로 차입 금리를 정했어요. 규모별 표 구분은 대상 시가총액이 필요해 적용하지 않았어요(가격 격벽).');
   var kd = risk.rf + spread, wD = de / (1 + de), wE = 1 - wD;
   var wacc = wE * ke + wD * kd * (1 - taxm);
 
@@ -321,16 +327,33 @@ function valuationFromInputs_(vin, risk, indName, today) {
   if (nci === null) { nci = 0; notes.push('비지배지분 자료가 없어 차감하지 않았어요.'); }
   var nonop = cash + (sti || 0);
 
-  var base = { rev0: rev0, g: gPath, margin: fill(mTtm), tax: fill(taxOp), s2c: s2c, k: wacc, times: times, t_H: H - el,
+  var base = { rev0: rev0, g: gPath, margin: fill(mTtm), tax: taxPath, s2c: s2c, k: wacc, times: times, t_H: H - el,
     g_T: gT, roic_T: wacc, bridge: { nonop: nonop, debt: debt, nci: nci }, S: shares > 0 ? shares : 1 };
-  var defs = [['base', '기준 시나리오', {}]];
-  if (mAvg !== null && Math.abs(mAvg - mTtm) >= 0.005) defs.push(['avg_margin', '과거 ' + ms.length + '년 평균 영업이익률 ' + valPct_(mAvg), { margin: fill(mAvg) }]);
-  if (Math.abs(g0) > 1e-9) defs.push(['no_growth', '명시 기간 매출 성장 0%', { g: fill(0) }]);
-  defs.push(['k_up', '할인율 +1%p', { k: wacc + 0.01, roic_T: wacc + 0.01 }]);
-  if (wacc - 0.01 > gT + 0.005) defs.push(['k_down', '할인율 −1%p', { k: wacc - 0.01, roic_T: wacc - 0.01 }]);
-  defs.push(['moat', '초과수익 지속(터미널 ROIC = 할인율 + 3%p)', { roic_T: wacc + 0.03 }]);
+  var isCycle = VAL_CYCLE.indexOf(ind) >= 0;
+  var mMax = ms.length >= 3 ? Math.max.apply(null, ms) : null;
+  var nearPeak = isCycle && mMax !== null && mTtm > 0 && mTtm >= mMax;   // 해석: 최근 4분기 마진 ≥ 확보한 연간 마진 최고값
+  var deficit = !(mTtm > 0);
+  var lowVsAvg = !deficit && mAvg !== null && mAvg > 0 && mTtm < mAvg * 0.5;   // 해석: 과거 평균의 절반 미만 → 일회성·인수 상각 가능성(지침 A2) — 값은 바꾸지 않고 표시만
+  var avgLabel = (isCycle ? '사이클 평균 영업이익률(최근 ' + ms.length + '년 · 1사이클 포함 여부 미확인) ' : '과거 ' + ms.length + '년 평균 영업이익률 ') + valPct_(mAvg);
+  var defs = [];
+  if (deficit) {
+    // B5: 최근 4분기 영업이익률 ≤ 0이면 마진 기본 경로를 쓰지 않는다 → 기준 시나리오 미성립(부분 결과)
+    defs.push(['base', '기준 시나리오(기본 가정)', null, '최근 4분기 영업적자라 마진 기본 경로를 쓰지 않아요(흑자 전환 근거 없음)']);
+    if (mAvg !== null && mAvg > 0) defs.push(['avg_margin', avgLabel, { margin: fill(mAvg) }]);
+    notes.push('최근 4분기 영업이익률이 ' + valPct_(mTtm) + '라 기준 시나리오를 세우지 않았어요. 적자 마진을 그대로 쓰는 대안(성장 0%·할인율 ±1%p·초과수익 지속)도 계산하지 않았어요.');
+  } else {
+    defs.push(['base', '기준 시나리오(기본 가정' + (nearPeak ? ' · 정점 근처 마진 기준' : '') + ')', {}]);
+    if (mAvg !== null && Math.abs(mAvg - mTtm) >= 0.005) defs.push(['avg_margin', avgLabel, { margin: fill(mAvg) }]);
+    if (Math.abs(g0) > 1e-9) defs.push(['no_growth', '명시 기간 매출 성장 0%', { g: fill(0) }]);
+    defs.push(['k_up', '할인율 +1%p', { k: wacc + 0.01, roic_T: wacc + 0.01 }]);
+    if (wacc - 0.01 > gT + 0.005) defs.push(['k_down', '할인율 −1%p', { k: wacc - 0.01, roic_T: wacc - 0.01 }]);
+    defs.push(['moat', '초과수익 지속(터미널 ROIC = 할인율 + 3%p)', { roic_T: wacc + 0.03 }]);
+    if (lowVsAvg) notes.push('최근 4분기 영업이익률(' + valPct_(mTtm) + ')이 과거 평균(' + valPct_(mAvg) + ')의 절반도 안 돼요. 일회성 비용·인수 상각 때문일 수 있어 기준 시나리오가 낮게(또는 지분가치 0 이하로) 나올 수 있어요. 평균 마진 시나리오와 함께 보세요(일회성 조정은 근거 확인 전까지 하지 않아요).');
+    if (nearPeak) notes.push('사이클 업종인데 최근 4분기 영업이익률(' + valPct_(mTtm) + ')이 확보한 연간 최고치(' + valPct_(mMax) + ') 이상이라 기준 시나리오에 "정점 근처 마진 기준"을 붙였어요. 사이클 평균 마진 시나리오와 함께 보세요.');
+  }
 
   var cases = defs.map(function (d) {
+    if (d[2] === null) return { id: d[0], label: d[1], delta: null, status: 'not_run', per_share: null, equity: null, ev: null, terminal_share: null, why: d[3] };
     var r = VEng.runCase(base, d[2]), ps = null, why = '';
     if (r.status === 'ok' && r.per_share.status === 'ok' && shares > 0) ps = r.per_share.per_share;
     else if (r.status !== 'ok') why = '터미널 계산 불가(' + r.terminal.why + ')';
@@ -344,7 +367,7 @@ function valuationFromInputs_(vin, risk, indName, today) {
   sens.rows.forEach(function (sp) {
     sens.vals.push(sens.cols.map(function (dk) {
       var kk = wacc + dk;
-      if (kk <= gT + 0.005 || !(shares > 0)) return null;
+      if (deficit || kk <= gT + 0.005 || !(shares > 0)) return null;
       var r = VEng.runCase(base, { k: kk, roic_T: kk + sp });
       return (r.status === 'ok' && r.per_share.status === 'ok') ? r.per_share.per_share : null;
     }));
@@ -354,22 +377,23 @@ function valuationFromInputs_(vin, risk, indName, today) {
   if (okc.length) {
     var lo = okc[0], hi = okc[0];
     okc.forEach(function (c) { if (c.per_share < lo.per_share) lo = c; if (c.per_share > hi.per_share) hi = c; });
-    range = { low: lo.per_share, high: hi.per_share, low_id: lo.id, high_id: hi.id, low_label: lo.label, high_label: hi.label, n: okc.length };
+    range = { low: lo.per_share, high: hi.per_share, low_id: lo.id, high_id: hi.id, low_label: lo.label, high_label: hi.label, n: okc.length, single: okc.length === 1 };
   }
   if (b0.per_share === null) notes.push('기준 시나리오는 ' + (b0.why || '성립하지 않아') + ' 기준값을 비워 뒀어요(다른 시나리오를 기준으로 올리지 않아요).');
   notes.push('운전자본 증감은 업종 매출÷투하자본 비율 안에 들어 있다고 보고 따로 계산하지 않았어요.');
   notes.push('리스부채·스톡옵션 등 희석 증권은 반영하지 않았어요.');
   if (vin.shares_note) notes.push(vin.shares_note);
+  if (!vin.pref_target && /우선주\(종류주\)/.test(String(vin.shares_note || ''))) notes.push('보통주 대상의 의결권 프리미엄 민감도(우선주 시가총액을 뺀 값)는 이번 버전에서 계산하지 않아요.');
   if (vin.oi_note) notes.push(vin.oi_note);
   return {
     ok: true, cur: vin.cur, engine: 'B_engine ' + VEng.VERSION + '(JS 이식)', model: 'FCFF',
-    growth_outlier: gOutlier,
+    growth_outlier: gOutlier, near_peak: nearPeak, deficit: deficit, cycle: isCycle, low_vs_avg: lowVsAvg,
     reference: b0.per_share, reference_meaning: '기준 시나리오 결과예요. 기대값·확률상 중앙값이 아니에요.',
     range: range, range_meaning: '계산된 시나리오 값의 최소~최대예요. 확률 구간이나 보장된 바닥이 아니에요.',
     cases: cases.map(function (c) { return { id: c.id, label: c.label, per_share: c.per_share, equity: c.equity, terminal_share: c.terminal_share, why: c.why }; }),
     terminal_share: b0.terminal_share, sens: sens,
     a: { industry: ind, industry_src: VAL_DMD_ASOF, rev0: rev0, margin_ttm: mTtm, margin_avg: mAvg, margin_n: ms.length, g0: g0, g_src: gSrc, gT: gT, gT_src: risk.gT_src, H: H,
-      tax_op: taxOp, tax_src: taxSrc, taxm: taxm, taxm_src: risk.taxm_src, s2c: s2c, beta_u: bu, de: de, beta_l: bl, rf: risk.rf, rf_src: risk.rf_src, erp: risk.erp, erp_src: risk.erp_src,
+      tax_op: taxOp, tax_src: taxSrc + ' → 5년째 법정 한계세율로 직선 수렴(터미널 = 한계세율)', tax_path: taxPath, taxm: taxm, taxm_src: risk.taxm_src, s2c: s2c, beta_u: bu, de: de, beta_l: bl, rf: risk.rf, rf_src: risk.rf_src, erp: risk.erp, erp_src: risk.erp_src,
       ke: ke, kd: kd, rating: rating, coverage: cov, wacc: wacc, roic_T: wacc, period_end: vin.period_end, elapsed: el,
       cash: cash, sti: sti, debt: debt, nci: nci, shares: shares, src: vin.src || '', risk_asof: risk.asof },
     weak: ['성장 경로(최근 성장률 → 장기 성장률 직선 수렴, 자동 가정)', '업종 베타·자본구조·재투자 효율(' + (vin.cur === 'KRW' ? '미국 업종 값을 한국에 적용' : '업종 평균') + ')',
@@ -425,9 +449,32 @@ function valSharesFromDart_(list) {
   return { shares: common !== null ? common : total, note: '' };
 }
 
+/** 한국 종류주 코드(앞 5자리 = 보통주) → 보통주 코드. 권리가 다른 종류주(우B·전환·상환)는 hold */
+function valPrefCommonKR_(code, name) {
+  var c = String(code || '');
+  if (c.length !== 6 || c.charAt(5) === '0') return null;
+  var nm = String(name || '');
+  if (!/우/.test(nm)) return null;
+  if (/우B|우\(|전환|상환|누적/.test(nm)) return { hold: '전환·상환·최저배당(우B 등) 종류주는 현금흐름 권리가 보통주와 달라 주당가치를 계산하지 않아요(지침 B6 보류).' };
+  return { common: c.slice(0, 5) + '0' };
+}
+
 function valInputsKR_(code, name) {
   var f = safeTable_('fundamentals').filter(function (r) { return r.market === 'KR' && Lib.normCode('KR', r.code) === code; })[0];
-  if (!f || !f.corp_code) return { hold: '한국 재무 수집 목록에 없는 종목이에요(ETF·우선주·제외 종목 등).' };
+  if (!f || !f.corp_code) {
+    var pc = valPrefCommonKR_(code, name);
+    if (pc && pc.hold) return { hold: pc.hold };
+    if (pc && pc.common) {
+      var v = valInputsKR_(pc.common, '');
+      if (v && !v.hold && !v.fin) {
+        v = JSON.parse(JSON.stringify(v));
+        v.pref_target = true;
+        v.shares_note = (v.shares_note ? v.shares_note + ' ' : '') + '이 종목은 보통주(' + pc.common + ')와 현금흐름 권리가 같은 우선주로 보고, 회사 전체 가치를 보통주·우선주 합산 주식 수로 나눈 값(클래스 동등 가정)을 이 우선주 가격과 비교해요.';
+      }
+      return v;
+    }
+    return { hold: '한국 재무 수집 목록에 없는 종목이에요(ETF·제외 종목 등).' };
+  }
   var d = {}; try { d = JSON.parse(f.data_json || '{}'); } catch (e) {}
   var srow = safeTable_('scores').filter(function (r) { return Lib.normCode('KR', r.code) === code; })[0];
   var holdKw = String(getSetting_('FIN_HOLDING_KEYWORDS', '') || '').split(',');

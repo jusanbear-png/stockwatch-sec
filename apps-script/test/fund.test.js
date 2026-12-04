@@ -317,7 +317,7 @@ t('수집 시작 → 이어서 실행 → 점수 → 완료 메일', () => {
   assert.strictEqual(sc.find(r => r.code === '333330').status, '판정 불가(상장 1년 미만)');
   const sm = sc.find(r => r.code === '111110');
   assert.strictEqual(sm['P1_흑자3년'], 1, '별도 재무는 전체 순이익으로 판정');
-  assert.ok(mails.some(m => /재무 수집·점수 완료/.test(m.s)), '완료 메일');
+  assert.ok(!mails.some(m => /재무 수집·점수 완료/.test(m.s)), 'v0.9.0 완료 메일 없음(실행 기록만)');
   const ye = obj('kr_yearend');
   assert.strictEqual(ye.length, 4); assert.ok(ye.find(r => r.code === '005930').y2016 > 0);
 });

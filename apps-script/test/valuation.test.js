@@ -214,5 +214,41 @@ t('화면: 상세 열 때 자동 호출·시트 입력 필요 문구 없음·원
   assert.ok(!/목표가는|매수 추천|매도 추천/.test(html.slice(html.indexOf('renderValBand'), html.indexOf('renderValBand') + 6000)));
 });
 
+// ---------- v0.9.0 정의판 10 정합 ----------
+const calcInd = (vin, ind) => h.run('valuationFromInputs_(' + JSON.stringify(vin) + ',' + JSON.stringify(risk) + ',' + JSON.stringify(ind) + ',"2026-12-03")');
+t('v0.9.0 세율: 첫해 실효세율 → 5년째 법정 한계세율 직선 수렴(B2)', () => {
+  const r = calc(VIN), tp = r.a.tax_path;
+  assert.strictEqual(tp.length, 5); close(tp[0], r.a.tax_op, '첫해'); close(tp[4], risk.taxm, '5년째 = 한계세율');
+  close(tp[2], (r.a.tax_op + risk.taxm) / 2, '가운데');
+});
+t('v0.9.0 성장 창: 3년이 없으면 직전 1년(2년 단계 없음)', () => {
+  const r = calc(Object.assign({}, VIN, { rev_a: [980e8, 900e8, 850e8] }));
+  assert.ok(/1년/.test(r.a.g_src), r.a.g_src); close(r.a.g0, 980 / 900 - 1, 'g0');
+});
+t('v0.9.0 적자(TTM 마진 ≤ 0): 기준 미성립 + 평균 마진 대안만, 값 하나면 단일(B5·B7 부분 결과)', () => {
+  const r = calc(Object.assign({}, VIN, { oi_ttm: -10e8 }));
+  assert.strictEqual(r.deficit, true); assert.strictEqual(r.reference, null);
+  assert.strictEqual(r.cases.map(c => c.id).join(), 'base,avg_margin');
+  assert.ok(r.range && r.range.single, '단일 시나리오'); assert.ok(r.sens.vals.every(row => row.every(v => v === null)), '민감도 계산 안 함');
+  const r2 = calc(Object.assign({}, VIN, { oi_ttm: -10e8, oi_a: [-5e8, -6e8, -7e8, -1e8, -2e8] }));
+  assert.strictEqual(r2.range, null, '평균 마진도 적자면 범위 없음');
+});
+t('v0.9.0 사이클 정점: 사이클 업종 + TTM 마진 ≥ 연간 최고면 라벨, 비사이클은 라벨 없음', () => {
+  const v = Object.assign({}, VIN, { oi_ttm: 200e8 });
+  const r = calcInd(v, 'Semiconductor');
+  assert.strictEqual(r.near_peak, true); assert.ok(/정점 근처 마진 기준/.test(r.cases[0].label)); assert.ok(/사이클 평균/.test(r.cases[1].label));
+  assert.strictEqual(calcInd(v, 'Beverage (Soft)').near_peak, false);
+});
+t('v0.9.0 최근 마진이 과거 평균의 절반 미만이면 경고만(값 그대로)', () => {
+  const v = Object.assign({}, VIN, { oi_ttm: 40e8 }), r = calc(v);
+  assert.strictEqual(r.low_vs_avg, true); assert.ok(r.notes.some(n => /절반도 안/.test(n)));
+  assert.strictEqual(calc(VIN).low_vs_avg, false);
+});
+t('v0.9.0 한국 우선주 매핑(B6): ○○우 → 보통주, 우B·전환 → 보류', () => {
+  assert.strictEqual(JSON.stringify(h.run('valPrefCommonKR_("005935","삼성전자우")')), '{"common":"005930"}');
+  assert.ok(h.run('valPrefCommonKR_("005387","현대차2우B")').hold);
+  assert.strictEqual(h.run('valPrefCommonKR_("005930","삼성전자")'), null);
+});
+
 console.log('valuation ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

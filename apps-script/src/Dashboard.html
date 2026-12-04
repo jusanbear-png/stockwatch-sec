@@ -663,11 +663,11 @@
           <h2 class="text-base font-semibold text-stone-900">2. 큰 규칙 4가지 <span class="text-xs font-normal text-stone-500">(숫자는 기본값이고 settings 탭에서 바꿀 수 있어요)</span></h2>
           <ol class="space-y-2.5 list-none pl-0">
             <li>
-              <strong class="text-stone-900">① 손절:</strong> 종가가 손절가 이하이면 &ldquo;손절 조건 충족&rdquo; 메일이 와요. 다음 거래일 시가에 매도를 검토할 대상이라는 뜻이에요. 장중 가격으로는 판정하지 않아요.<br />
+              <strong class="text-stone-900">① 손절:</strong> 보유 종목의 종가가 손절가 + 1×ATR22(하루 평균 변동 폭) 안으로 처음 들어오면 &ldquo;손절선 접근&rdquo; 메일이 한 번 와요. 처음부터 손절가 이하로 떨어졌으면 같은 메일이 &ldquo;손절 조건 충족&rdquo; 제목으로 와요(다음 거래일 시가 매도 검토 대상). 그 뒤 도달·미실행·손절가 변경·자동 상향은 메일 없이 아래 알림 기록에만 보여요. 접근이 5거래일 풀렸다가 다시 들어오면 한 번 더 와요. 장중 가격으로는 판정하지 않아요.<br />
               손절가는 &ldquo;종가 − 3×ATR22&rdquo;가 기존 손절가보다 높을 때만 올라가고, 내려가지는 않아요.
             </li>
             <li>
-              <strong class="text-stone-900">② 진입 관찰:</strong> 아래 5개가 모두 &ldquo;예&rdquo;일 때만 관측 메일을 보내요. 하나라도 판정할 수 없으면 보내지 않아요. 매수 신호가 아니라 관찰 기록이에요.
+              <strong class="text-stone-900">② 진입 관찰:</strong> 관심 종목(보유 중이 아닌 것)에서 아래 5개가 모두 &ldquo;예&rdquo;가 된 첫날 한 번만 관측 메일을 보내요(5거래일 꺼졌다가 다시 켜지면 한 번 더). 하나라도 판정할 수 없으면 보내지 않아요. 매수 신호가 아니라 관찰 기록이에요.
               <ul class="mt-1.5 ml-4 list-disc space-y-1 text-stone-600">
                 <li>52주 고점 대비 −25% 이내</li>
                 <li>200일선이 한 달 전보다 상승</li>
@@ -704,9 +704,9 @@
           <div class="scroll-x">
             <table class="w-full text-xs border-collapse border-t border-b border-[#e5e4de]">
               <tbody class="divide-y divide-[#f0efe9]">
-                <tr><td class="py-2 pr-4 font-medium text-stone-900 whitespace-nowrap">매일 한국 16:05~16:35 / 미국 06:00~07:00</td><td class="py-2 text-stone-700">손절 판정·손절가 상향·진입 관찰 → 메일 1통</td></tr>
-                <tr><td class="py-2 pr-4 font-medium text-stone-900 whitespace-nowrap">매일 17:40 / 07:40</td><td class="py-2 text-stone-700">판정이 빠졌는지 점검, 휴장일 목록에도 없으면 확인 메일</td></tr>
-                <tr><td class="py-2 pr-4 font-medium text-stone-900 whitespace-nowrap">매주 월요일</td><td class="py-2 text-stone-700">미국 점수 가져오기·주간 보고 메일, 월 1회 한국 점수 기록</td></tr>
+                <tr><td class="py-2 pr-4 font-medium text-stone-900 whitespace-nowrap">매일 한국 16:05~16:35 / 미국 06:00~07:00</td><td class="py-2 text-stone-700">손절 판정·손절가 상향·진입 관찰 → 처음 접근·처음 관측이 있을 때만 메일 1통</td></tr>
+                <tr><td class="py-2 pr-4 font-medium text-stone-900 whitespace-nowrap">매일 17:40 / 07:40</td><td class="py-2 text-stone-700">판정이 빠졌는지 점검 → 빠졌으면 실행 실패로 처리돼 구글 실패 알림 메일(휴장일은 settings HOLIDAYS_KR/US에 넣으면 안 와요)</td></tr>
+                <tr><td class="py-2 pr-4 font-medium text-stone-900 whitespace-nowrap">매주 월요일</td><td class="py-2 text-stone-700">미국 점수 가져오기·주간 점검(실행 기록에만 남김), 월 1회 한국 점수 기록</td></tr>
                 <tr><td class="py-2 pr-4 font-medium text-stone-900 whitespace-nowrap">분기(4·5·8·11월) 첫 주간 점검</td><td class="py-2 text-stone-700">한국 재무 자동 재수집</td></tr>
               </tbody>
             </table>
@@ -715,11 +715,12 @@
 
         <div class="space-y-2">
           <h2 class="text-base font-semibold text-stone-900">5. 메일 종류별 뜻</h2>
-          <p class="text-stone-600">모든 메일 제목은 <strong>[긴급]</strong>·<strong>[확인]</strong>·<strong>[기록]</strong> 중 하나로 시작하고 "종목감시"가 들어가요. 하루에 등급별로 최대 1통씩 와요.</p>
+          <p class="text-stone-600">이 프로그램이 보내는 메일은 두 종류뿐이에요. 시장마다 하루 최대 1통이고, 제목은 <strong>[긴급]</strong>·<strong>[확인]</strong>·<strong>[기록]</strong> 중 안에 든 가장 높은 등급으로 시작하며 "종목감시"가 들어가요.</p>
           <ul class="ml-4 list-disc space-y-1.5">
-            <li><strong class="text-stone-900">[긴급]:</strong> 보유 종목 보호에 오늘·다음 거래일 행동이 걸린 것 — 손절 조건 충족, 손절 미실행 확인, 손절가 누락, 보유 종목 시세 없음, 판정 보류·기업행위, 장 마감 판정 미실행</li>
-            <li><strong class="text-stone-900">[확인]:</strong> 급하지 않은 점검 — 손절가 변경 감지, 관심 종목 시세 없음, 휴장일 아닌 날 시세 정지, 미국 점수 갱신 멈춤, 주간 보고 "확인 필요"</li>
-            <li><strong class="text-stone-900">[기록]:</strong> 참고 기록 — 손절가 상향, 진입 조건 관측(매수 신호 아님 · 보유 중인 종목은 기본으로 보내지 않음), 주간 정상 작동 보고, 한국 재무 수집 완료</li>
+            <li><strong class="text-stone-900">손절선 접근(보유 종목):</strong> 접근이 처음 시작될 때 [확인], 처음부터 손절가 이하였으면 [긴급] &ldquo;손절 조건 충족&rdquo;. 가치형은 가치 참고 한 줄이 함께 와요.</li>
+            <li><strong class="text-stone-900">진입 조건 관측(관심 종목):</strong> 조건이 처음 맞은 날 [기록]. 매수 신호가 아니에요.</li>
+            <li><strong class="text-stone-900">메일 없이 화면만:</strong> 손절 도달 후 미실행, 손절가 변경·자동 상향, 손절가 누락, 기업행위 확인(이때는 접근 판정 보류), 52주 고점 대비 −20% 재점검, 시세 확인, 한국 재무 수집 완료, 미국 점수 갱신 멈춤</li>
+            <li><strong class="text-stone-900">고장:</strong> 판정 누락이나 보유 종목 시세 멈춤은 실행 실패로 처리돼 구글이 &ldquo;Summary of failures for Apps Script&rdquo; 메일을 보내요. Apps Script 트리거 화면에서 실패 알림을 &ldquo;즉시&rdquo;로 두세요.</li>
           </ul>
         </div>
 
@@ -805,7 +806,7 @@
       b_cnt: '10개 조건 중 실제로 계산된 조건 수예요. 7개 미만이면 순위에서 빠져요.',
       b_pct: '비교 기간 값들 중 지금 값이 아래에서 몇 % 위치인지예요. 0% = 비교 기간 중 가장 낮음.',
       b_vband: '프로젝트 지침의 가치 계산(B1~B7)을 자동으로 돌린 결과예요.\n사업을 굴리고 재투자한 뒤 남는 현금(FCFF)을 앞으로 5년 + 그 뒤로 나눠 지금 가치로 바꾸고, 현금·차입금을 더하고 빼 주당가치를 냈어요.\n현재가는 계산에 넣지 않고, 끝난 뒤 위치 비교에만 써요.',
-      b_vref: '가장 기본이 되는 가정 묶음(최근 4분기 영업이익률 유지, 최근 성장률에서 장기 성장률로 수렴, 초과수익 없음)으로 계산한 값이에요.\n기대값이나 확률상 가운데 값이 아니에요.',
+      b_vref: '가장 기본이 되는 가정 묶음(최근 4분기 영업이익률 유지, 최근 성장률에서 장기 성장률로 수렴, 세율은 첫해 실효세율에서 5년째 법정 한계세율로 수렴, 초과수익 없음)으로 계산한 값이에요.\n기대값이나 확률상 가운데 값이 아니에요.',
       b_vrange: '가정을 하나씩 바꾼 시나리오(평균 마진·성장 0%·할인율 ±1%p·초과수익 지속)의 최소~최대예요.\n확률 구간이 아니고, 하단도 보장된 바닥이 아니에요.',
       b_vroom: '(기준값 − 현재가) ÷ 기준값이에요. 매수 문턱이나 기대수익률이 아니에요.',
       b_vterm: '전체 가치 중 5년 뒤(터미널) 부분이 차지하는 비율이에요. 높을수록 먼 미래 가정 하나에 결과가 크게 흔들려요.',
@@ -1221,7 +1222,8 @@
           '<div class="flex justify-between text-[10px] text-stone-400"><span>파란 띠 = 시나리오 범위 · 세로선 = 기준</span><span>검은 점 = 현재가</span></div>' +
           (pos === '범위 위' ? '<p class="text-[11px] text-stone-600 leading-relaxed">범위 위라고 비싸다는 판정은 아니에요. 이 계산은 "5년 뒤엔 초과수익이 없다"는 기본 가정이라, 시장이 더 오래 가는 초과수익이나 더 높은 성장을 기대하면 가격이 범위 위에 있어요(괴리 원인 후보 · 확인 안 됨).</p>'
             : (pos === '범위 아래' ? '<p class="text-[11px] text-stone-600 leading-relaxed">범위 아래라고 무조건 싸다는 뜻은 아니에요. 이익 감소 전망·일회성 이익·지배구조 할인·자료 오류 같은 원인이 있는지 먼저 확인이 필요해요(괴리 원인 후보 · 확인 안 됨).</p>' : '')) + '</div>';
-      } else if (R && !isNum(px)) bar = '<p class="text-[10px] text-stone-400">현재가를 아직 못 받아 위치는 비워 뒀어요(실시간 갱신 후 표시).</p>';
+      } else if (R && R.single) bar = '<p class="text-[11px] text-stone-600">계산된 시나리오가 하나뿐이라 범위와 현재가 위치를 그리지 않았어요. 아래 값은 그 시나리오 하나의 결과예요.</p>';
+      else if (R && !isNum(px)) bar = '<p class="text-[10px] text-stone-400">현재가를 아직 못 받아 위치는 비워 뒀어요(실시간 갱신 후 표시).</p>';
       const rows = (res.cases || []).map((c) => '<tr class="border-t border-[#efeee9]"><td class="py-1 pr-2 text-stone-700">' + escHtml(c.label) + '</td><td class="py-1 pr-2 text-right tnum font-medium whitespace-nowrap">' + (isNum(c.per_share) ? fp(c.per_share) : '<span class="text-stone-400" title="' + escHtml(c.why || '') + '">보류</span>') + '</td><td class="py-1 text-right tnum text-stone-500">' + (isNum(c.terminal_share) ? Math.round(c.terminal_share * 100) + '%' : '—') + '</td></tr>').join('');
       const pc = (v, d) => isNum(v) ? (v * 100).toFixed(d === undefined ? 1 : d) + '%' : 'N/A';
       const big = (v) => !isNum(v) ? 'N/A' : (mk === 'KR' ? (Math.abs(v) >= 1e12 ? (v / 1e12).toFixed(2) + '조' : Math.round(v / 1e8).toLocaleString() + '억') : '$' + (Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : (v / 1e6).toFixed(0) + 'M'));
@@ -1231,18 +1233,23 @@
         li('할인율(WACC)', pc(a.wacc, 2) + ' = 자기자본비용 ' + pc(a.ke, 2) + '·차입비용 ' + pc(a.kd, 2) + '(' + escHtml(a.rating) + ')'),
         li('무위험 금리', escHtml(a.rf_src)), li('시장위험 프리미엄', escHtml(a.erp_src)),
         li('성장', '출발 ' + pc(a.g0) + '(' + escHtml(a.g_src) + ') → ' + a.H + '년 뒤 장기 ' + pc(a.gT) + ' — ' + escHtml(a.gT_src)),
-        li('영업이익률', '최근 4분기 ' + pc(a.margin_ttm) + (isNum(a.margin_avg) ? ' · 과거 ' + a.margin_n + '년 평균 ' + pc(a.margin_avg) : '')),
+        li('영업이익률', '최근 4분기 ' + pc(a.margin_ttm) + (isNum(a.margin_avg) ? ' · ' + (res.cycle ? '사이클 업종 · ' : '') + '과거 ' + a.margin_n + '년 평균 ' + pc(a.margin_avg) : '')),
         li('영업 세율', pc(a.tax_op) + ' — ' + escHtml(a.tax_src)),
         li('재투자', '매출 1 늘 때 투하자본 1/' + (isNum(a.s2c) ? a.s2c.toFixed(2) : 'N/A') + ' 필요(업종 매출÷투하자본) · 터미널 ROIC = 할인율(초과수익 없음)'),
         li('청구권', '현금 ' + big(a.cash) + ' + 단기금융상품 ' + big(a.sti) + ' − 차입금 ' + big(a.debt) + ' − 비지배지분 ' + big(a.nci) + ' · 주식 수 ' + (isNum(a.shares) ? Math.round(a.shares).toLocaleString() + '주' : 'N/A')),
         li('재무 기준', escHtml(a.src || '') + ' · 기준일 ' + escHtml(a.period_end || '') + ' · 위험 입력 ' + escHtml(a.risk_asof || ''))
       ].join('');
       box.innerHTML = '<div class="space-y-2.5">' + head('<span class="text-[10px] text-stone-400">' + escHtml(res.computed_at || '') + ' 계산</span>') +
+        (res.deficit ? '<p class="text-[11px] text-[#7c4300] bg-[#fff6e6] border border-[#f3d9a4] rounded-lg px-2.5 py-1.5">최근 4분기 영업적자라 기준 시나리오를 세우지 않았어요(지침 B5). 흑자 전환 근거가 없으면 과거 평균 마진 시나리오만 참고로 보여요.</p>' : '') +
+        (res.low_vs_avg ? '<p class="text-[11px] text-[#7c4300] bg-[#fff6e6] border border-[#f3d9a4] rounded-lg px-2.5 py-1.5">최근 4분기 마진(' + pc(a.margin_ttm) + ')이 과거 평균(' + pc(a.margin_avg) + ')의 절반도 안 돼요. 일회성 비용·인수 상각 때문일 수 있어 기준 시나리오가 낮게 나올 수 있어요. 평균 마진 시나리오와 함께 보세요.</p>' : '') +
+        (res.near_peak ? '<p class="text-[11px] text-[#7c4300] bg-[#fff6e6] border border-[#f3d9a4] rounded-lg px-2.5 py-1.5">사이클 업종인데 최근 4분기 마진이 지난 연간 최고치 이상이에요. 기준 시나리오는 "정점 근처 마진"을 5년 내내 유지한다는 가정이라, 사이클 평균 마진 시나리오와 함께 보세요.</p>' : '') +
         (res.growth_outlier ? '<p class="text-[11px] text-[#7c4300] bg-[#fff6e6] border border-[#f3d9a4] rounded-lg px-2.5 py-1.5">출발 성장률 ' + pc(a.g0) + '는 보통 기업 분포 밖이에요. 기준 시나리오가 이 가정에 크게 기대요.</p>' : '') +
         '<div class="grid grid-cols-3 gap-2">' +
-          card('범위 하단', R ? R.low_label : '', R ? R.low : null, 'bg-[#f7f7f5] border-[#e2e1db] text-stone-800', 'b_vrange') +
-          card('기준 시나리오', isNum(ref) ? '' : '성립 안 함', ref, 'bg-[#eff6ff]/70 border-[#bfdbfe] text-[#1e3a8a]', 'b_vref') +
-          card('범위 상단', R ? R.high_label : '', R ? R.high : null, 'bg-[#f7f7f5] border-[#e2e1db] text-stone-800', 'b_vrange') +
+          (R && R.single ? card('단일 시나리오 값', R.low_label, R.low, 'bg-[#f7f7f5] border-[#e2e1db] text-stone-800', 'b_vrange') :
+            card('범위 하단', R ? R.low_label : '', R ? R.low : null, 'bg-[#f7f7f5] border-[#e2e1db] text-stone-800', 'b_vrange')) +
+          card('기준 시나리오', isNum(ref) ? '' : (res.deficit ? '성립 안 함(적자)' : '성립 안 함'), ref, 'bg-[#eff6ff]/70 border-[#bfdbfe] text-[#1e3a8a]', 'b_vref') +
+          (R && R.single ? card('범위 상단', '시나리오 1개', null, 'bg-[#f7f7f5] border-[#e2e1db] text-stone-400', 'b_vrange') :
+            card('범위 상단', R ? R.high_label : '', R ? R.high : null, 'bg-[#f7f7f5] border-[#e2e1db] text-stone-800', 'b_vrange')) +
         '</div>' + bar +
         '<p class="text-[10px] text-stone-500 leading-relaxed">기준값은 기대값·확률상 중앙값이 아니고, 범위는 확률 구간·안전한 바닥이 아니에요. 목표가나 매매 추천이 아니에요. 자동 가정이라 근거가 약한 부분: ' + escHtml((res.weak || []).join(' · ')) + '.</p>' +
         '<details class="text-[11px]"><summary class="cursor-pointer text-stone-600 select-none">시나리오별 값 (' + (res.cases || []).length + '개) · 터미널 비중 ' + pc(res.terminal_share, 0) + '</summary>' +
@@ -1527,7 +1534,7 @@
           '<div class="text-xs text-stone-700 space-y-1 pt-1">' +
             '<div class="font-semibold text-stone-800">확인할 것</div>' +
             '<ol class="list-decimal ml-4 space-y-1 leading-relaxed">' +
-              '<li>손절가 규칙: 종가가 손절가 이하이면 손절 조건 충족 메일이 와요(지금 손절선까지 ' + escHtml(atrTxt) + ').</li>' +
+              '<li>손절가 규칙: 종가가 손절가 + 1×ATR 안으로 처음 들어오면 손절선 접근 메일이 한 번 와요(지금 손절선까지 ' + escHtml(atrTxt) + ').</li>' +
               '<li>매수 이유 다시 읽기: ' + escHtml(reasonTxt) + ' — 지금도 유효한지 직접 판단해요.</li>' +
               '<li>정성 분석이 오래됐다면(30일↑) "빠른 AI 분석"으로 갱신해 보세요.' + escHtml(staleTxt) + '</li>' +
             '</ol>' +
@@ -2313,7 +2320,7 @@
         if (refOk) t = '참고값 ' + roundP(bp - a.atrMult * a.atr).toLocaleString() + ' = 매수가 − ' + a.atrMult + '×ATR' + a.atrN + '(' + roundP(a.atr).toLocaleString() + '). 손절 자동 상향과 같은 식이에요. 정하는 건 본인이에요.';
         else if (bp > 0) t = 'ATR(하루 변동폭) 자료가 없어 참고값을 못 냈어요. 직접 넣어 주세요.';
         if (st > 0 && bp > 0 && st >= bp) t += ' ⚠ 손절가가 매수가 이상이에요. 오래 보유해 손절가를 올려 둔 종목이 아니면 다시 확인해 주세요.';
-        if (st > 0 && isNum(a.lastPrice) && st >= a.lastPrice) t += ' ⚠ 지금가(' + a.lastPrice.toLocaleString() + ')가 손절가 이하예요. 오늘 장 마감 판정에서 바로 손절 조건 메일이 갈 수 있어요.';
+        if (st > 0 && isNum(a.lastPrice) && st >= a.lastPrice) t += ' ⚠ 지금가(' + a.lastPrice.toLocaleString() + ')가 손절가 이하예요. 오늘 장 마감 판정에서 바로 손절 조건 충족 메일(첫 1회)이 갈 수 있어요.';
         $('ah-hint').textContent = t;
         $('ah-ref').disabled = !refOk;
       };
@@ -2374,7 +2381,7 @@
       };
       $('ah-save').onclick = () => {
         const a = state.addHold || {};
-        if (a.quoteChecked && !a.quoteOk && !confirm('현재가를 못 찾은 종목이에요.\n이대로 저장하면 현재가·손절 판정이 비어요(매일 "시세 확인 필요" 메일).\n그래도 저장할까요?')) return;
+        if (a.quoteChecked && !a.quoteOk && !confirm('현재가를 못 찾은 종목이에요.\n이대로 저장하면 현재가·손절 판정이 비어요(시세 확인 필요 표시 · 재시도 뒤에도 없으면 실행 실패 알림).\n그래도 저장할까요?')) return;
         if (a.quoteEx && $('ah-ex').value !== a.quoteEx && !confirm('현재가가 확인된 거래소는 ' + a.quoteEx + '예요. 다른 거래소(' + $('ah-ex').value + ')로 저장할까요?')) return;
         send(false);
       };

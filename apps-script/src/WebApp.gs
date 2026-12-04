@@ -630,6 +630,7 @@ function resetStopState_(key) {
     if (String(vals[i][0]) === key) {
       sh.getRange(i + 2, jd + 1).setValue('');
       if (jb >= 0) sh.getRange(i + 2, jb + 1).setValue('');
+      ['appr_now', 'appr_ever', 'appr_off', 'dd_now', 'dd_ever', 'dd_off'].forEach(function (h) { var j = head.indexOf(h); if (j >= 0) sh.getRange(i + 2, j + 1).setValue(''); });   // v0.9.0 새 보유는 접근·하락 알림도 처음부터
       return true;
     }
   }

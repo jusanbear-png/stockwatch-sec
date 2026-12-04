@@ -38,14 +38,15 @@
 // ============================================================
 
 var APP = {
-  VERSION: '0.8.9j',
+  VERSION: '0.9.0',
   TZ: { KR: 'Asia/Seoul', US: 'America/New_York' },
   SESSION: { KR: { open: '09:00', close: '15:30' }, US: { open: '09:30', close: '16:00' } },
   SHEETS: {
     settings: ['key', 'value', '설명'],
     watchlist: ['market', 'exchange', 'code', 'name', 'added_date', 'reason', 'status', 'removed_date', 'removed_reason', 'ath_manual', 'ath_source'],
     holdings: ['market', 'exchange', 'code', 'name', 'buy_date', 'buy_price', 'qty', 'stop_price', 'stop_method', 'status', 'sell_date', 'sell_price', 'note', 'buy_reason'],
-    rule_state: ['key', 'state', 'entry_now', 'ever_alerted', 'off_count', 'last_entry_alert', 'stop_alert_date', 'last_eval', 'detail', 'stop_at_breach'],
+    rule_state: ['key', 'state', 'entry_now', 'ever_alerted', 'off_count', 'last_entry_alert', 'stop_alert_date', 'last_eval', 'detail', 'stop_at_breach',
+      'appr_now', 'appr_ever', 'appr_off', 'dd_now', 'dd_ever', 'dd_off'],   // v0.9.0 손절선 접근·고점 대비 -20% 최초 1회 상태(뒤에만 추가)
     valuation: ['market', 'code', 'name', 'base_value', 'currency', 'as_of', 'method', 'note', 'low_value', 'high_value'],
     alerts_log: ['ts', 'market', 'code', 'type', 'message', 'commentary_status', 'commentary'],
     corporate_actions: ['date', 'market', 'code', 'ratio', 'note'],
@@ -91,7 +92,8 @@ var APP = {
     ['VOL_MULT', 1.5, '거래량 유입: 당일 거래량 ≥ 직전 평균 × 이 값(해석)'],
     ['VOL_LOOKBACK', 20, '거래량 평균 기간(거래일, 해석)'],
     ['COOLDOWN_DAYS', 5, '같은 알림 재발송 전, 조건이 꺼져 있어야 하는 거래일 수(해석)'],
-    ['ENTRY_ALERT_HELD', 'FALSE', '보유 중인 종목에도 진입 조건 관측 메일을 보낼지(v0.8.9f 기본 FALSE: 보유 종목은 손절 규칙으로만 알림). 추가 매수 검토용으로 받으려면 TRUE'],
+    ['APPROACH_ATR', 1, 'v0.9.0 손절선 접근 메일: 종가 ≤ 손절가 + 이 값 × ATR(ATR_N)이 처음 될 때 1회(해석 · ATR = 하루 평균 변동 폭)'],
+    ['ENTRY_ALERT_HELD', 'FALSE', 'v0.9.0부터 사용 안 함 — 진입 관측 메일은 관심 종목(보유 제외)에만 보내요'],
     ['BACKFILL_DAYS', 450, '한국 과거 이력 채우기 기간(달력 일수)'],
     ['STOP_AUTO_RAISE', 'TRUE', '손절가 자동 상향: TRUE면 장 마감 뒤 종가 − ATR_MULT×ATR(ATR_N)이 지금 손절가보다 높을 때만 올림(내리지 않음). 끄려면 FALSE'],
     ['SCORE_VAL_ZERO', 0.8, '연속 점수: 자기 과거 PER·PBR 백분위가 이 값 이상이면 저평가 0점(하위 VALUE_PCT 이내면 1점, 그 사이는 비례). 추정 경계'],
@@ -616,6 +618,7 @@ var Lib = (function () {
     var lines = [], subject;
     if (info.kind === 'BREACH') subject = '[손절 조건 충족 · ' + typeLabel + '] ' + nm + ' 종가 ' + fmtNum(info.close) + ' ≤ 손절가 ' + fmtNum(info.stop);
     else if (info.kind === 'REMINDER') subject = '[손절 미실행 확인 · ' + typeLabel + '] ' + nm + ' — ' + info.breachDate + ' 충족 후 매도 기록 없음';
+    else if (info.kind === 'APPROACH') subject = '[손절선 접근 · ' + typeLabel + '] ' + nm + ' 종가 ' + fmtNum(info.close) + ' / 손절가 ' + fmtNum(info.stop);   // v0.9.0
     else subject = '[손절가 변경 감지] ' + nm + ' ' + fmtNum(info.prevStop) + ' → ' + fmtNum(info.stop);
 
     lines.push('■ 기술적 판단');
@@ -624,6 +627,8 @@ var Lib = (function () {
     if (info.kind === 'BREACH') lines.push('· 규칙: 다음 거래일 시가에 매도(매수 때 정한 규칙). 매도 후 holdings에 기록해 주세요.');
     if (info.kind === 'REMINDER') lines.push('· 손절 조건은 ' + info.breachDate + '에 충족됐어요.' + (info.recovered ? ' 오늘 종가는 손절가 위로 올라왔지만, 규칙상 매도 대상은 그대로예요.' : ''));
     if (info.kind === 'STOP_CHANGED') lines.push('· 손절 조건 충족 뒤 손절가가 바뀌었어요. 사후 변경으로 기록에 남깁니다.' + (info.retouched ? ' 새 손절가로도 조건 충족 상태예요.' : ''));
+    if (info.kind === 'APPROACH') lines.push('· 손절가까지 ' + (info.atr ? fmtNum(info.atr) + '(ATR) 기준 ' + fmtNum(info.apprK) + '배 이내 — 하루 이틀 움직임으로 닿을 수 있는 거리예요. 증권사 예약 주문을 확인해 주세요.' : '거리 확인 필요'));
+    if (info.firstOnly) lines.push('· 이 메일은 접근(또는 도달)이 처음 시작될 때 한 번만 와요. 이후 도달·미실행·손절가 변경·자동 상향은 대시보드 알림 기록에만 보여요.');
     if (!info.type) lines.push('· 손절 유형이 비어 있어 추세형으로 처리했어요. holdings의 stop_method를 골라 주세요.');
 
     if (info.type === 'value') {
@@ -1128,10 +1133,9 @@ function watchdog() {
     return r.job === 'daily_' + market && r.status === 'OK' && (market === 'KR' ? ts.slice(0, 10) === refDay : ts >= cutoff);
   });
   if (ok) return;
-  var to = getSetting_('ALERT_EMAIL', '') || Session.getEffectiveUser().getEmail();
-  MailApp.sendEmail(to, MAIL_TAG_.urgent + market + ' 장 마감 판정이 실행되지 않았어요 (' + refDay + ')',
-    '오늘 ' + market + ' 손절 판정 기록(run_log의 daily_' + market + ' 성공)이 없어요.\n휴장일이면 무시해도 돼요. 아니라면 Apps Script 트리거와 run_log의 오류를 확인하고, 보유 종목 종가를 증권사 앱에서 직접 확인해 주세요.');
-  log_('watchdog', 'WARN', market + ' ' + refDay + ' 판정 기록 없음 → 경고 메일');
+  log_('watchdog', 'WARN', market + ' ' + refDay + ' 판정 기록 없음 → 실행 실패로 알림');
+  // v0.9.0: 자체 메일 대신 실행 실패 → 구글 기본 실패 메일(트리거 알림 설정 "즉시" 권장)
+  throw new Error(market + ' ' + refDay + ' 장 마감 판정 기록이 없어요. 휴장일이면 무시하고, 아니면 run_log와 보유 종목 종가를 확인해 주세요.');
 }
 
 function dailyRun_(market) {
@@ -1164,12 +1168,11 @@ function dailyRun_(market) {
       // v0.7.4: 평일인데 휴장일 목록(HOLIDAYS_KR/US)에 없으면 시세 장애일 수 있으므로 확인 메일(휴장일이면 무시)
       var wdH = Number(Utilities.formatDate(new Date(today + 'T12:00:00Z'), 'UTC', 'u'));
       var hol = String(getSetting_('HOLIDAYS_' + market, '') || '');
-      if (wdH <= 5 && hol.indexOf(today) < 0) {
-        var to0 = getSetting_('ALERT_EMAIL', '') || Session.getEffectiveUser().getEmail();
-        MailApp.sendEmail(to0, MAIL_TAG_.check + market + ' 오늘(' + today + ') 시세가 전부 ' + staleInfo[0].date + ' 날짜예요',
-          '모든 관심·보유 종목의 시세가 예전 날짜라 오늘 판정을 하지 않았어요.\n휴장일이면 무시하세요(settings의 HOLIDAYS_' + market + '에 날짜를 넣으면 다음부터 메일이 오지 않아요).\n휴장일이 아니면 구글 시세 장애일 수 있으니 보유 종목 종가를 증권사 앱에서 직접 확인해 주세요.');
+      if (wdH <= 5 && hol.indexOf(today) < 0 && list.some(function (t) { return t.holding; })) {
+        // v0.9.0: 자체 메일 대신 실행 실패로 → 구글 기본 실패 메일. 휴장일이면 settings HOLIDAYS_에 넣으면 다음부터 안 와요
+        throw new Error(market + ' ' + today + ' 시세가 전부 ' + staleInfo[0].date + ' 날짜라 판정을 못 했어요. 휴장일이면 settings의 HOLIDAYS_' + market + '에 날짜를 넣어 주세요. 아니면 보유 종목 종가를 증권사 앱에서 확인해 주세요.');
       }
-      return '휴장일로 보임(모든 시세 ' + staleInfo[0].date + ') — 판정 없음' + (wdH <= 5 && hol.indexOf(today) < 0 ? ' · 확인 메일' : '');
+      return '휴장일로 보임(모든 시세 ' + staleInfo[0].date + ') — 판정 없음';
     }
 
     var states = readTable_('rule_state'), stateBy = {};
@@ -1180,14 +1183,13 @@ function dailyRun_(market) {
       riseLookback: getSetting_('SMA_RISE_LOOKBACK', 21), volMult: getSetting_('VOL_MULT', 1.5), volLookback: getSetting_('VOL_LOOKBACK', 20)
     };
     var cooldown = getSetting_('COOLDOWN_DAYS', 5);
-    var entryHeld = Lib.isTrue(getSetting_('ENTRY_ALERT_HELD', 'FALSE'));
     var actionsAll = readTable_('corporate_actions');
     var valBy = {};
     readTable_('valuation').forEach(function (r) {
       var m = String(r.market).toUpperCase(), c = Lib.normCode(m, r.code);
       if (m === market && c) valBy[c] = { base: Lib.toNum(r.base_value), currency: r.currency, asOf: Lib.normDate(r.as_of) };
     });
-    var mailParts = [];
+    var mailParts = [], failMsg = '';
     var autoRaise = Lib.isTrue(getSetting_('STOP_AUTO_RAISE', 'TRUE'));
     var autoRaiseValue = Lib.isTrue(getSetting_('STOP_AUTO_RAISE_VALUE', 'TRUE'));
     var atrN = getSetting_('ATR_N', 22), atrMult = getSetting_('ATR_MULT', 3), raised = 0;
@@ -1208,24 +1210,22 @@ function dailyRun_(market) {
       if (!t.watch) dec.state.everAlerted = prev.ever_alerted === true || prev.ever_alerted === 'TRUE';  // 보유만 한 종목은 진입 알림 대상이 아님
       var detail = JSON.stringify(ev.checks) + (ev.notes.length ? ' | ' + ev.notes.join('; ') : '');
       var upd = { entry_now: dec.state.entryNow === null ? '' : dec.state.entryNow, ever_alerted: dec.state.everAlerted, off_count: dec.state.offCount, last_eval: today, detail: detail };
-      if (t.watch && dec.alert && (!t.holding || entryHeld)) {   // v0.8.9f: 보유 중이면 기본으로 진입 관측 메일 생략(상태 기록은 그대로)
+      if (t.watch && dec.alert && !t.holding) {   // v0.9.0: 진입 관측 메일은 관심 종목만(보유 종목 제외), 최초 1회(G09 재알림 규칙)
         upd.last_entry_alert = today;
         var em = (t.name || t.code) + ' 진입 조건 관측: 종가 ' + ev.last + ', 200일선 ' + round_(ev.sma200) + ', 52주 고점 ' + round_(ev.high52);
         alerts.push([stamp, market, t.code, 'ENTRY', em, 'pending', '']);
-        mailParts.push({ order: 4, tag: 'record', subject: '[진입 조건 관측] ' + (t.name || t.code), body: em + '\n(관측일 뿐 매수 신호가 아니에요. 채널 실증상 진입 신호 단독 우위는 확인되지 않았어요.)' });
+        mailParts.push({ order: 4, tag: 'record', subject: '[진입 조건 관측] ' + (t.name || t.code), body: em + '\n(관측일 뿐 매수 신호가 아니에요. 채널 실증상 진입 신호 단독 우위는 확인되지 않았어요. 조건이 ' + cooldown + '거래일 이상 꺼졌다가 다시 켜질 때만 다시 알려요.)' });
       }
       var hd = t.holding;
       if (hd) {
         var stop = Lib.toNum(hd.stop_price);
         if (stop === null) {
           var msg = (t.name || t.code) + ' 보유 중인데 손절가가 비어 있어요(X12).';
-          alerts.push([stamp, market, t.code, 'STOP_MISSING', msg, 'mailed', '']);
-          mailParts.push({ order: 3, tag: 'urgent', subject: '[손절가 누락] ' + (t.name || t.code), body: msg });
+          alerts.push([stamp, market, t.code, 'STOP_MISSING', msg, 'screen', '']);   // v0.9.0: 메일 없이 화면만
         } else if (Lib.suspectAction(market, hist.length > 1 ? hist[hist.length - 2].close : null, ev.last) && market === 'KR') {
           // v0.7 G07: 한국에서 가격제한폭(30%)을 넘는 하락 = 분할·무상증자·권리락 미입력 → 손절 판정·상향 보류
           var gm = (t.name || t.code) + ' 전일 대비 ' + round_((ev.last / hist[hist.length - 2].close - 1) * 100) + '% — 가격제한폭(30%)을 넘어 분할·무상증자·권리락으로 보여요. 손절 판정을 보류했어요.\ncorporate_actions 탭에 날짜·비율을 넣으면 다음 판정부터 과거 가격을 맞춰 계산해요.';
-          alerts.push([stamp, market, t.code, 'ACTION_SUSPECT', gm.split('\n')[0], 'mailed', '']);
-          mailParts.push({ order: 0.5, tag: 'urgent', subject: '[판정 보류·기업행위 확인] ' + (t.name || t.code), body: gm });
+          alerts.push([stamp, market, t.code, 'ACTION_SUSPECT', gm.split('\n')[0], 'screen', '']);   // v0.9.0: 메일 없이 화면만(접근 판정도 보류)
         } else {
           var usSuspect = Lib.suspectAction(market, hist.length > 1 ? hist[hist.length - 2].close : null, ev.last);
           var sd = Lib.stopDecision({ breachDate: Lib.normDate(prev.stop_alert_date), breachStop: prev.stop_at_breach }, ev.last, stop, today);
@@ -1240,9 +1240,30 @@ function dailyRun_(market) {
               valuation: val, stale: val ? Lib.valuationStale(market, val.asOf, today) : false
             });
             if (usSuspect) m2.body = '※ 전일 대비 35% 이상 급락 — 분할·특별배당 미입력인지 먼저 확인해 주세요(corporate_actions).\n' + m2.body;
-            alerts.push([stamp, market, t.code, 'STOP_' + sd.kind, m2.subject, 'mailed', '']);
-            mailParts.push({ order: sd.kind === 'BREACH' ? 0 : (sd.kind === 'STOP_CHANGED' ? 1 : 2), tag: (sd.kind === 'BREACH' || sd.kind === 'REMINDER') ? 'urgent' : 'check', subject: m2.subject, body: m2.body });
+            alerts.push([stamp, market, t.code, 'STOP_' + sd.kind, m2.subject, 'screen', '']);   // v0.9.0: 도달·미실행·변경은 화면만(메일은 접근 최초 1회)
           }
+          // v0.9.0 손절선 접근 메일(보유 종목만, 최초 1회): 종가 ≤ 손절가 + APPROACH_ATR × ATR. 재알림은 진입 관측과 같은 규칙(G09)
+          if (!usSuspect) {
+            var aAtr = Lib.atr(hist, atrN), aK = Lib.toNum(getSetting_('APPROACH_ATR', 1));
+            var apprNow = (aAtr !== null && aAtr > 0 && aK !== null) ? ev.last <= stop + aK * aAtr : ev.last <= stop;   // ATR을 못 구하면(이력 부족) 도달만 판정
+            var da = Lib.entryAlertDecision({ everAlerted: (prev.appr_ever === true || prev.appr_ever === 'TRUE'), offCount: prev.appr_off, entryNow: (prev.appr_now === true || prev.appr_now === 'TRUE') }, apprNow, cooldown);
+            upd.appr_now = da.state.entryNow === null ? '' : da.state.entryNow; upd.appr_ever = da.state.everAlerted; upd.appr_off = da.state.offCount;
+            if (da.alert) {
+              var reached = ev.last <= stop, valA = valBy[t.code] || null;
+              var mA = Lib.buildStopMessage({
+                kind: reached ? 'BREACH' : 'APPROACH', name: t.name, code: t.code, market: market, type: Lib.normStopType(hd.stop_method),
+                close: ev.last, stop: stop, breachDate: today, sma200: ev.sma200, high52: ev.high52, atr: aAtr, apprK: aK, firstOnly: true,
+                valuation: valA, stale: valA ? Lib.valuationStale(market, valA.asOf, today) : false
+              });
+              alerts.push([stamp, market, t.code, reached ? 'STOP_FIRST_REACHED' : 'STOP_APPROACH', mA.subject, 'mailed', '']);
+              mailParts.push({ order: reached ? 0 : 1, tag: reached ? 'urgent' : 'check', subject: mA.subject, body: mA.body });
+            }
+          }
+          // v0.9.0 최근 52주 고점 대비 -20% 재점검 표시(화면만 · R019 매수가 앵커링 금지라 매수가가 아닌 고점 기준 · W010/B11)
+          var ddNow = (ev.high52 && ev.high52 > 0) ? ev.last <= ev.high52 * 0.8 : null;
+          var dd = Lib.entryAlertDecision({ everAlerted: (prev.dd_ever === true || prev.dd_ever === 'TRUE'), offCount: prev.dd_off, entryNow: (prev.dd_now === true || prev.dd_now === 'TRUE') }, ddNow, cooldown);
+          upd.dd_now = dd.state.entryNow === null ? '' : dd.state.entryNow; upd.dd_ever = dd.state.everAlerted; upd.dd_off = dd.state.offCount;
+          if (dd.alert) alerts.push([stamp, market, t.code, 'DRAWDOWN_20', (t.name || t.code) + ' 52주 고점 대비 ' + round_((ev.last / ev.high52 - 1) * 100) + '% — 현금흐름·할인율·가설 훼손 세 갈래로 다시 점검해 보세요', 'screen', '']);
           // v0.4.0 손절가 자동 상향: 오늘 판정은 기존 손절가로 끝낸 뒤, 다음 거래일부터 쓸 손절가를 올린다(내리지 않음).
           var typeOk = Lib.normStopType(hd.stop_method) !== 'value' || autoRaiseValue;
           if (autoRaise && typeOk && !usSuspect && hd._row) {
@@ -1253,8 +1274,7 @@ function dailyRun_(market) {
               hsh.getRange(hd._row, noteCol).setValue(basis);
               raised++;
               var subj = '[손절가 상향] ' + (t.name || t.code) + ' ' + rs.prevStop + ' → ' + rs.newStop;
-              alerts.push([stamp, market, t.code, 'STOP_RAISED', subj, 'mailed', '']);
-              mailParts.push({ order: 5, tag: 'record', subject: subj, body: basis + '\n다음 거래일부터 새 손절가로 판정해요. 증권사 예약 주문을 쓰고 있다면 직접 바꿔 주세요.' });
+              alerts.push([stamp, market, t.code, 'STOP_RAISED', subj, 'screen', '']);   // v0.9.0: 화면만
             }
           }
         }
@@ -1272,13 +1292,15 @@ function dailyRun_(market) {
         extra.push('30분 뒤 재시도 예약');
       } else {
         var wm = '시세가 지연·누락된 종목: ' + stale.join(' ') + '\n이 종목들은 오늘 판정을 못 했어요. 증권사 앱에서 종가를 직접 확인해 주세요.';
-        alerts.push([stamp, market, '', 'DATA_ERROR', wm.split('\n')[0], 'mailed', '']);
-        mailParts.push({ order: 6, tag: stale.some(function (x) { return list.some(function (t) { return t.holding && x.indexOf(t.code) === 0; }); }) ? 'urgent' : 'check', subject: '[시세 확인 필요] ' + stale.length + '종목', body: wm });
+        alerts.push([stamp, market, '', 'DATA_ERROR', wm.split('\n')[0], 'screen', '']);
+        var staleHeld = stale.filter(function (x) { return list.some(function (t) { return t.holding && x.indexOf(t.code) === 0; }); });
+        if (staleHeld.length) failMsg = market + ' 보유 종목 시세 누락으로 손절 판정을 못 했어요: ' + staleHeld.join(' ') + ' — 증권사 앱에서 종가를 확인해 주세요';
       }
     }
     writeStates_(stateBy);
     appendRows_(sheet_('alerts_log'), alerts);
     if (mailParts.length) sendDigest_(market, today, mailParts);
+    if (failMsg) throw new Error(failMsg);   // v0.9.0: 자체 메일 대신 실행 실패 → 구글 기본 실패 메일(기록은 위에서 모두 저장)
     return '가격 저장 ' + added + ', 알림 ' + alerts.length + (raised ? ', 손절 상향 ' + raised : '') + (extra.length ? ', ' + extra.join(', ') : '') + (stale.length ? ', 보류 ' + stale.join(' ') : '');
   });
 }
@@ -1296,32 +1318,27 @@ function mergeState_(old, key, upd) {
 function writeStates_(stateBy) {
   var sh = sheet_('rule_state'), head = APP.SHEETS.rule_state;
   var rows = Object.keys(stateBy).sort().map(function (k) { return head.map(function (h) { return stateBy[k][h] === undefined ? '' : stateBy[k][h]; }); });
+  sh.getRange(1, 1, 1, head.length).setValues([head]);   // v0.9.0: 뒤에 추가한 칸(appr_·dd_)의 머리글을 기존 시트에도 채움
   if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, head.length).clearContent();
   if (rows.length) sh.getRange(2, 1, rows.length, head.length).setValues(rows);
 }
 
 // ============================================================
-// 8. 알림 메일(장 마감 후 시장별 1통)
+// 8. 알림 메일(장 마감 후 시장별 1통 · v0.9.0 진입 관측·손절선 접근 두 종류만)
 // ============================================================
 
-/** 그날 알림을 한 통으로 묶어 보낸다. 손절 조건 충족 → 손절가 변경 → 미실행 확인 → 손절가 누락 → 진입 관측 → 손절가 상향 순. */
 var MAIL_TAG_ = { urgent: '[긴급] 종목감시 · ', check: '[확인] 종목감시 · ', record: '[기록] 종목감시 · ' };
 
 function sendDigest_(market, today, parts) {
+  // v0.9.0: 메일은 진입 조건 관측(관심 종목·최초 1회)과 손절선 접근(보유 종목·최초 1회) 두 종류만. 시장당 하루 1통, 제목 등급 = 가장 높은 등급
+  if (!parts.length) return;
   parts.sort(function (a, b) { return a.order - b.order; });
   var to = getSetting_('ALERT_EMAIL', '') || Session.getEffectiveUser().getEmail();
   var head = '[' + market + ' ' + today + ' 장 마감 판정 · 시세 최대 20분 지연]\n\n';
-  var send = function (prefix, ps) {
-    if (!ps.length) return;
-    var subject = prefix + (ps.length === 1 ? ps[0].subject : ps[0].subject + ' 외 ' + (ps.length - 1) + '건');
-    MailApp.sendEmail(to, subject, head + ps.map(function (p) { return '━━ ' + p.subject + '\n' + p.body; }).join('\n\n'));
-  };
-  // v0.8.9f 메일 등급(Gmail 필터용, 제목 맨 앞): [긴급] 보유 종목 보호에 오늘·다음 거래일 행동이 걸림 /
-  // [확인] 자료·설정 점검(급하지 않음) / [기록] 참고 기록. 모든 제목에 '종목감시'를 넣어 필터가 다른 메일과 섞이지 않게 한다.
-  var tagOf = function (p) { return p.tag || (p.urgent ? 'urgent' : 'record'); };
-  send(MAIL_TAG_.urgent, parts.filter(function (p) { return tagOf(p) === 'urgent'; }));
-  send(MAIL_TAG_.check, parts.filter(function (p) { return tagOf(p) === 'check'; }));
-  send(MAIL_TAG_.record, parts.filter(function (p) { return tagOf(p) === 'record'; }));
+  var rank = { urgent: 0, check: 1, record: 2 }, top = 'record';
+  parts.forEach(function (p) { var g = p.tag || 'record'; if (rank[g] < rank[top]) top = g; });
+  var subject = MAIL_TAG_[top] + (parts.length === 1 ? parts[0].subject : parts[0].subject + ' 외 ' + (parts.length - 1) + '건');
+  MailApp.sendEmail(to, subject, head + parts.map(function (p) { return '━━ ' + p.subject + '\n' + p.body; }).join('\n\n'));
 }
 
 // ============================================================
@@ -1393,9 +1410,7 @@ function weeklyHeartbeat() {
       if (!v || Lib.valuationStale(m, Lib.normDate(v.as_of), today)) stale.push(r.name || c);
     });
     if (stale.length) lines.push('· 기준값 기록·재계산 필요(가치형): ' + stale.join(', ') + ' — Claude에게 요청해 주세요');
-    lines.push('', '이 메일이 매주 월요일에 오지 않으면 프로그램이 멈춘 거예요.');
-    var to = getSetting_('ALERT_EMAIL', '') || Session.getEffectiveUser().getEmail();
-    MailApp.sendEmail(to, (sum.healthy ? MAIL_TAG_.record : MAIL_TAG_.check) + '주간 정상 작동 보고 — ' + (sum.healthy ? '정상' : '확인 필요'), lines.join('\n'));
-    return sum.healthy ? '정상' : '확인 필요';
+    // v0.9.0: 주간 보고 메일 폐지 — 내용은 run_log(대시보드 실행 기록)에 남기고, 고장은 구글 기본 실패 메일로 알린다
+    return (sum.healthy ? '정상' : '확인 필요') + ' | ' + lines.slice(2).join(' | ');
   });
 }
